@@ -1,7 +1,7 @@
 {
-  "title": "ECG-AI WebUI Chinese: A locally deployable ECG interpretation workflow",
+  "title": "CardioHybrid 13: A Hierarchical Hybrid 13-Class Multi-Label 12-Lead ECG Interpretation Framework & Bilingual Clinical WebUI (v2.0)",
   "upload_type": "software",
-  "description": "Source code for a locally deployable 12-lead ECG interpretation workflow combining multi-label classification, ONNX-based local inference, FastAPI WebUI deployment, ECG XML/WFDB input support, experimental ECG image digitization, Chinese report generation, uncertainty handling, and local CaseBank similar-case retrieval. Hospital ECG data, patient-level files, private linkage files, hospital label tables, private CaseBank indices, and non-public model weights are not included.",
+  "description": "Open-source software for CardioHybrid 13 (v2.0), a hierarchical hybrid 13-class multi-label 12-lead ECG interpretation framework combining sample-level masked binary cross-entropy training (SE-ResNet1D 500 Hz and Inception1D 100 Hz), per-class Platt recalibration, pre-specified mechanism-specific multi-window aggregation (Protocol 2), IEC 60601-2-25 / CinC 2011 four-stage physical signal QC, a standalone deterministic wfdb XQRS ventricular-rate/RR-interval rule module, 91-dimensional CaseBank nearest-neighbor retrieval with matched-scale visual ECG comparison, and a FastAPI + bilingual (ZH/EN) hospital-standard 3x4 + 10 s rhythm-strip WebUI. Strictly open-access multi-center development and validation only; no private hospital records, patient identifiers, or raw waveforms are included.",
   "creators": [
     {
       "name": "Lin, Nan",
@@ -12,18 +12,18 @@
   "license": "gpl-3.0-or-later",
   "keywords": [
     "electrocardiography",
-    "ECG",
-    "medical AI",
+    "12-lead ECG",
     "deep learning",
+    "multi-label classification",
+    "calibration",
     "clinical decision support",
     "case-based retrieval",
-    "ONNX",
     "FastAPI",
     "WFDB",
-    "health informatics",
-    "local deployment"
+    "PyTorch",
+    "health informatics"
   ],
-  "version": "1.0.0-bmc-submission",
+  "version": "2.0.0",
   "access_right": "open",
   "language": "eng"
 }

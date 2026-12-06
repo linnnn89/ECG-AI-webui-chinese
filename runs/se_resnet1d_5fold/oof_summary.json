@@ -1,0 +1,129 @@
+{
+  "arch": "SEResNet1D_34_DualPool",
+  "total_dev_records": 65075,
+  "oof_raw_masked_bce": 0.078735,
+  "oof_raw_macro_auc": 0.97968,
+  "oof_raw_per_class_auc": {
+    "NORM": 0.98888,
+    "MI": 0.97483,
+    "STTC": 0.95092,
+    "LVH": 0.97314,
+    "LBBB": 0.98976,
+    "RBBB": 0.9906,
+    "1AVB": 0.98494,
+    "2AVB": 0.96916,
+    "3AVB": 0.99413,
+    "WPW": 0.969,
+    "AFIB_AFL": 0.99756,
+    "PVC": 0.97854,
+    "PAC": 0.97438
+  },
+  "folds": [
+    {
+      "fold": 0,
+      "best_epoch": 15,
+      "best_val_masked_bce": 0.078877,
+      "best_val_macro_auc": 0.98052,
+      "best_val_aucs": {
+        "NORM": 0.98871,
+        "MI": 0.97265,
+        "STTC": 0.9515,
+        "LVH": 0.97418,
+        "LBBB": 0.98794,
+        "RBBB": 0.99223,
+        "1AVB": 0.9826,
+        "2AVB": 0.98596,
+        "3AVB": 0.99861,
+        "WPW": 0.96158,
+        "AFIB_AFL": 0.99757,
+        "PVC": 0.97248,
+        "PAC": 0.98072
+      }
+    },
+    {
+      "fold": 1,
+      "best_epoch": 14,
+      "best_val_masked_bce": 0.076661,
+      "best_val_macro_auc": 0.98349,
+      "best_val_aucs": {
+        "NORM": 0.98999,
+        "MI": 0.97625,
+        "STTC": 0.95358,
+        "LVH": 0.97577,
+        "LBBB": 0.98878,
+        "RBBB": 0.99315,
+        "1AVB": 0.984,
+        "2AVB": 0.97645,
+        "3AVB": 0.99873,
+        "WPW": 0.99588,
+        "AFIB_AFL": 0.99809,
+        "PVC": 0.97707,
+        "PAC": 0.97761
+      }
+    },
+    {
+      "fold": 2,
+      "best_epoch": 14,
+      "best_val_masked_bce": 0.078191,
+      "best_val_macro_auc": 0.98054,
+      "best_val_aucs": {
+        "NORM": 0.98941,
+        "MI": 0.97799,
+        "STTC": 0.9492,
+        "LVH": 0.973,
+        "LBBB": 0.99503,
+        "RBBB": 0.99221,
+        "1AVB": 0.98679,
+        "2AVB": 0.99011,
+        "3AVB": 0.99044,
+        "WPW": 0.95678,
+        "AFIB_AFL": 0.9982,
+        "PVC": 0.98426,
+        "PAC": 0.96362
+      }
+    },
+    {
+      "fold": 3,
+      "best_epoch": 14,
+      "best_val_masked_bce": 0.078758,
+      "best_val_macro_auc": 0.97733,
+      "best_val_aucs": {
+        "NORM": 0.98785,
+        "MI": 0.97266,
+        "STTC": 0.95147,
+        "LVH": 0.97405,
+        "LBBB": 0.9912,
+        "RBBB": 0.99129,
+        "1AVB": 0.98516,
+        "2AVB": 0.95537,
+        "3AVB": 0.98706,
+        "WPW": 0.9545,
+        "AFIB_AFL": 0.99778,
+        "PVC": 0.98152,
+        "PAC": 0.97533
+      }
+    },
+    {
+      "fold": 4,
+      "best_epoch": 17,
+      "best_val_masked_bce": 0.081186,
+      "best_val_macro_auc": 0.9805,
+      "best_val_aucs": {
+        "NORM": 0.98871,
+        "MI": 0.97556,
+        "STTC": 0.9499,
+        "LVH": 0.97028,
+        "LBBB": 0.98775,
+        "RBBB": 0.98987,
+        "1AVB": 0.98762,
+        "2AVB": 0.95075,
+        "3AVB": 0.99492,
+        "WPW": 0.99718,
+        "AFIB_AFL": 0.99699,
+        "PVC": 0.9792,
+        "PAC": 0.97781
+      }
+    }
+  ],
+  "total_elapsed_min": 66.14
+}

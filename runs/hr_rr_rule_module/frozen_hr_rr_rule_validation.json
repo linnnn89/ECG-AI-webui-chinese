@@ -1,0 +1,71 @@
+{
+  "module_name": "Deterministic_XQRS_VentricularRate_RR_Rule_Module_v1",
+  "detector": "wfdb.processing.xqrs_detect (fs=500 Hz, primary Lead II with fallback [V5, V4, I, aVF, V6])",
+  "locked_parameters": {
+    "hr_brady_cutoff_bpm": 60.0,
+    "hr_tachy_cutoff_bpm": 100.0,
+    "rr_range_cutoff_ms": 160.0,
+    "rr_valid_bounds_s": [
+      0.2,
+      2.5
+    ],
+    "decision_order": [
+      "1. 13-class Protocol 2 frozen binary thresholds",
+      "2. NORM mutual-exclusion rule (any abnormal == 1 -> NORM = 0)",
+      "3. Primary HR rule on candidate NORM: HR < 60 or HR > 100 overrides NORM = 0; RR range > 160 ms is advisory only"
+    ],
+    "secondary_comparator": "HR_PLUS_RR_RANGE (also overrides NORM = 0 when RR range > 160 ms)"
+  },
+  "chapman_dev_validation": {
+    "n_total": 25662,
+    "detection_success_pct": 99.961,
+    "lead2_primary_pct": 96.692,
+    "fallback_lead_pct": 3.269,
+    "detection_failure_n": 10,
+    "sinus_bradycardia_vs_snomed426177001": {
+      "n_eval": 17038,
+      "n_pos": 6129,
+      "sensitivity": 0.9835,
+      "specificity": 0.9807,
+      "accuracy": 0.9817
+    },
+    "sinus_tachycardia_vs_snomed427084000": {
+      "n_eval": 17038,
+      "n_pos": 3121,
+      "sensitivity": 0.968,
+      "specificity": 0.9787,
+      "accuracy": 0.9767
+    },
+    "sinus_arrhythmia_vs_snomed427393009": {
+      "n_eval": 17038,
+      "n_pos": 550,
+      "sensitivity": 0.9418,
+      "specificity": 0.8771,
+      "accuracy": 0.8792
+    },
+    "pure_norm_hr_distribution": {
+      "n_pure_norm": 5501,
+      "hr_median_bpm": 73.7,
+      "hr_iqr_bpm": [
+        67.3,
+        81.6
+      ],
+      "pct_lt60_bpm": 1.42,
+      "pct_gt100_bpm": 0.15,
+      "pct_rr_range_gt160ms": 1.89
+    }
+  },
+  "ptbxl_dev_pure_norm_audit": {
+    "n_pure_norm": 6464,
+    "detection_success_pct": 100.0,
+    "hr_median_bpm": 68.8,
+    "hr_iqr_bpm": [
+      62.0,
+      77.1
+    ],
+    "pct_lt60_bpm": 18.98,
+    "pct_gt100_bpm": 0.31,
+    "pct_rr_range_gt160ms": 10.12
+  },
+  "elapsed_s": 67.6
+}

@@ -1,0 +1,320 @@
+{
+  "cohort": "PTB-XL Fold 10 (Independent Internal Test)",
+  "n_records": 1888,
+  "n_unique_patients": 1652,
+  "bootstrap_method": "Patient-clustered bootstrap (1000 resamples)",
+  "macro_auroc": 0.9623,
+  "macro_auroc_ci95": [
+    0.9317,
+    0.9792
+  ],
+  "macro_auprc": 0.8315,
+  "macro_auprc_ci95": [
+    0.7804,
+    0.8673
+  ],
+  "macro_ece": 0.0121,
+  "macro_f1_oof_thr": 0.6981,
+  "sample_averaged_f1_oof_thr": 0.8036,
+  "per_class": {
+    "NORM": {
+      "n_pos": 696,
+      "prevalence_pct": 36.86,
+      "auroc": 0.9691,
+      "auroc_ci95": [
+        0.962,
+        0.9758
+      ],
+      "auprc": 0.9445,
+      "auprc_ci95": [
+        0.9305,
+        0.9581
+      ],
+      "ece": 0.0286,
+      "brier": 0.0675,
+      "cal_slope": 1.041,
+      "cal_intercept": -0.394,
+      "sens_f1thr": 0.9095,
+      "spec_f1thr": 0.9119,
+      "f1_f1thr": 0.8828,
+      "sens_at_oof_spec95_thr": 0.9511,
+      "actual_spec_at_oof_spec95_thr": 0.8658
+    },
+    "MI": {
+      "n_pos": 546,
+      "prevalence_pct": 28.92,
+      "auroc": 0.9378,
+      "auroc_ci95": [
+        0.926,
+        0.9489
+      ],
+      "auprc": 0.8807,
+      "auprc_ci95": [
+        0.8572,
+        0.9021
+      ],
+      "ece": 0.0363,
+      "brier": 0.0888,
+      "cal_slope": 1.029,
+      "cal_intercept": 0.426,
+      "sens_f1thr": 0.7161,
+      "spec_f1thr": 0.9396,
+      "f1_f1thr": 0.7682,
+      "sens_at_oof_spec95_thr": 0.7857,
+      "actual_spec_at_oof_spec95_thr": 0.9046
+    },
+    "STTC": {
+      "n_pos": 505,
+      "prevalence_pct": 26.75,
+      "auroc": 0.9332,
+      "auroc_ci95": [
+        0.9207,
+        0.9448
+      ],
+      "auprc": 0.8336,
+      "auprc_ci95": [
+        0.7968,
+        0.8655
+      ],
+      "ece": 0.0177,
+      "brier": 0.089,
+      "cal_slope": 0.979,
+      "cal_intercept": -0.034,
+      "sens_f1thr": 0.802,
+      "spec_f1thr": 0.9024,
+      "f1_f1thr": 0.7751,
+      "sens_at_oof_spec95_thr": 0.6297,
+      "actual_spec_at_oof_spec95_thr": 0.961
+    },
+    "LVH": {
+      "n_pos": 212,
+      "prevalence_pct": 11.23,
+      "auroc": 0.9572,
+      "auroc_ci95": [
+        0.9443,
+        0.9682
+      ],
+      "auprc": 0.7891,
+      "auprc_ci95": [
+        0.7337,
+        0.8371
+      ],
+      "ece": 0.0147,
+      "brier": 0.0459,
+      "cal_slope": 0.99,
+      "cal_intercept": 0.13,
+      "sens_f1thr": 0.684,
+      "spec_f1thr": 0.966,
+      "f1_f1thr": 0.7005,
+      "sens_at_oof_spec95_thr": 0.7406,
+      "actual_spec_at_oof_spec95_thr": 0.9558
+    },
+    "LBBB": {
+      "n_pos": 62,
+      "prevalence_pct": 3.28,
+      "auroc": 0.9904,
+      "auroc_ci95": [
+        0.97,
+        0.9999
+      ],
+      "auprc": 0.9651,
+      "auprc_ci95": [
+        0.9208,
+        0.9964
+      ],
+      "ece": 0.0033,
+      "brier": 0.0042,
+      "cal_slope": 1.182,
+      "cal_intercept": 0.288,
+      "sens_f1thr": 0.9032,
+      "spec_f1thr": 0.9989,
+      "f1_f1thr": 0.9333,
+      "sens_at_oof_spec95_thr": 0.9839,
+      "actual_spec_at_oof_spec95_thr": 0.9529
+    },
+    "RBBB": {
+      "n_pos": 162,
+      "prevalence_pct": 8.58,
+      "auroc": 0.9925,
+      "auroc_ci95": [
+        0.9881,
+        0.9956
+      ],
+      "auprc": 0.939,
+      "auprc_ci95": [
+        0.9097,
+        0.9627
+      ],
+      "ece": 0.0079,
+      "brier": 0.0179,
+      "cal_slope": 1.132,
+      "cal_intercept": 0.054,
+      "sens_f1thr": 0.8827,
+      "spec_f1thr": 0.9838,
+      "f1_f1thr": 0.8589,
+      "sens_at_oof_spec95_thr": 0.9691,
+      "actual_spec_at_oof_spec95_thr": 0.949
+    },
+    "1AVB": {
+      "n_pos": 78,
+      "prevalence_pct": 4.13,
+      "auroc": 0.9794,
+      "auroc_ci95": [
+        0.9713,
+        0.9864
+      ],
+      "auprc": 0.6384,
+      "auprc_ci95": [
+        0.5147,
+        0.7628
+      ],
+      "ece": 0.0114,
+      "brier": 0.022,
+      "cal_slope": 1.097,
+      "cal_intercept": 0.207,
+      "sens_f1thr": 0.5897,
+      "spec_f1thr": 0.9851,
+      "f1_f1thr": 0.6093,
+      "sens_at_oof_spec95_thr": 0.9487,
+      "actual_spec_at_oof_spec95_thr": 0.9249
+    },
+    "2AVB": {
+      "n_pos": 1,
+      "prevalence_pct": 0.05,
+      "auroc": 1.0,
+      "auroc_ci95": [
+        1.0,
+        1.0
+      ],
+      "auprc": 1.0,
+      "auprc_ci95": [
+        1.0,
+        1.0
+      ],
+      "ece": 0.0008,
+      "brier": 0.0004,
+      "cal_slope": null,
+      "cal_intercept": null,
+      "sens_f1thr": 0.0,
+      "spec_f1thr": 1.0,
+      "f1_f1thr": 0.0,
+      "sens_at_oof_spec95_thr": 1.0,
+      "actual_spec_at_oof_spec95_thr": 0.983
+    },
+    "3AVB": {
+      "n_pos": 2,
+      "prevalence_pct": 0.11,
+      "auroc": 1.0,
+      "auroc_ci95": [
+        1.0,
+        1.0
+      ],
+      "auprc": 1.0,
+      "auprc_ci95": [
+        1.0,
+        1.0
+      ],
+      "ece": 0.0013,
+      "brier": 0.0004,
+      "cal_slope": null,
+      "cal_intercept": null,
+      "sens_f1thr": 1.0,
+      "spec_f1thr": 0.9995,
+      "f1_f1thr": 0.8,
+      "sens_at_oof_spec95_thr": 1.0,
+      "actual_spec_at_oof_spec95_thr": 0.9443
+    },
+    "WPW": {
+      "n_pos": 6,
+      "prevalence_pct": 0.32,
+      "auroc": 0.7898,
+      "auroc_ci95": [
+        0.4322,
+        1.0
+      ],
+      "auprc": 0.6355,
+      "auprc_ci95": [
+        0.2024,
+        1.0
+      ],
+      "ece": 0.0015,
+      "brier": 0.002,
+      "cal_slope": 0.947,
+      "cal_intercept": 1.14,
+      "sens_f1thr": 0.3333,
+      "spec_f1thr": 1.0,
+      "f1_f1thr": 0.5,
+      "sens_at_oof_spec95_thr": 0.6667,
+      "actual_spec_at_oof_spec95_thr": 0.9713
+    },
+    "AFIB_AFL": {
+      "n_pos": 156,
+      "prevalence_pct": 8.26,
+      "auroc": 0.983,
+      "auroc_ci95": [
+        0.9669,
+        0.995
+      ],
+      "auprc": 0.9499,
+      "auprc_ci95": [
+        0.9179,
+        0.9743
+      ],
+      "ece": 0.0073,
+      "brier": 0.0112,
+      "cal_slope": 0.902,
+      "cal_intercept": 0.439,
+      "sens_f1thr": 0.891,
+      "spec_f1thr": 0.9954,
+      "f1_f1thr": 0.9175,
+      "sens_at_oof_spec95_thr": 0.9551,
+      "actual_spec_at_oof_spec95_thr": 0.9677
+    },
+    "PVC": {
+      "n_pos": 113,
+      "prevalence_pct": 5.99,
+      "auroc": 0.9924,
+      "auroc_ci95": [
+        0.9887,
+        0.9955
+      ],
+      "auprc": 0.7937,
+      "auprc_ci95": [
+        0.7138,
+        0.8839
+      ],
+      "ece": 0.0138,
+      "brier": 0.0143,
+      "cal_slope": 0.994,
+      "cal_intercept": -0.179,
+      "sens_f1thr": 0.9292,
+      "spec_f1thr": 0.9854,
+      "f1_f1thr": 0.8607,
+      "sens_at_oof_spec95_thr": 0.9912,
+      "actual_spec_at_oof_spec95_thr": 0.9707
+    },
+    "PAC": {
+      "n_pos": 38,
+      "prevalence_pct": 2.01,
+      "auroc": 0.985,
+      "auroc_ci95": [
+        0.9784,
+        0.9901
+      ],
+      "auprc": 0.4396,
+      "auprc_ci95": [
+        0.3228,
+        0.6006
+      ],
+      "ece": 0.0124,
+      "brier": 0.0142,
+      "cal_slope": 1.123,
+      "cal_intercept": -0.004,
+      "sens_f1thr": 0.5,
+      "spec_f1thr": 0.987,
+      "f1_f1thr": 0.4691,
+      "sens_at_oof_spec95_thr": 0.9474,
+      "actual_spec_at_oof_spec95_thr": 0.96
+    }
+  }
+}

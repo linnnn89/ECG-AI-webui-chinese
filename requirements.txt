@@ -1,0 +1,26 @@
+# CardioHybrid 13 (v2.0) — Core Runtime & Evaluation Dependencies
+# Recommended: Python 3.11
+# Note: For NVIDIA GPU acceleration, install the matching CUDA build of PyTorch
+# from https://pytorch.org/get-started/locally/ before running pip install -r requirements.txt.
+
+# Deep Learning & Scientific Computing
+torch>=2.4.0
+numpy>=2.0.0,<3.0.0
+scipy>=1.13.0
+pandas>=2.2.0
+scikit-learn>=1.5.0
+
+# ECG Signal I/O, HDF5 Cache & QRS Detection
+wfdb>=4.1.0
+h5py>=3.11.0
+
+# FastAPI Backend & Bilingual WebUI Service
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+pydantic>=2.8.0
+
+# Optional: Testing & Plotting / Table Export
+httpx>=0.27.0
+matplotlib>=3.9.0
+openpyxl>=3.1.0

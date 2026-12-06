@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CardioHybrid 13 — 12-Lead ECG Interpretation</title>
+  <link rel="stylesheet" href="/ui/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="2 12 6 12 9 4 13 20 16 12 22 12"></polyline>
+        </svg>
+      </div>
+      <span class="brand-title">CardioHybrid 13</span>
+      <span class="brand-sub" data-i18n="brand_sub">13-Class 12-Lead ECG · HR Rules · CaseBank</span>
+    </div>
+    <div class="topbar-right">
+      <div class="sys-status" id="sysStatus">
+        <span class="status-dot"></span>
+        <span id="sysStatusText">Loading…</span>
+      </div>
+      <div class="segmented" role="group" aria-label="Language switch">
+        <button type="button" id="langZh" class="active">中文</button>
+        <button type="button" id="langEn">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Sidebar: Upload, Open-Access Demos, Clinical Rule Controls -->
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title" data-i18n="upload_title">Upload 12-Lead ECG</h2>
+        </div>
+        <div class="dropzone" id="dropzone">
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <p class="dropzone-title" data-i18n="drop_title">Drop digital ECG files or click to browse</p>
+          <p class="dropzone-hint" data-i18n="drop_hint">.npy, .npz, .csv/.tsv, .mat, or WFDB (.hea + .dat)</p>
+          <input type="file" id="fileInput" multiple accept=".npy,.npz,.csv,.tsv,.txt,.mat,.hea,.dat" hidden />
+        </div>
+        <div class="selected-files" id="selectedFiles"></div>
+        <div class="upload-row">
+          <div class="field-inline">
+            <label for="fsInput" data-i18n="fs_label">Sampling (Hz)</label>
+            <input type="number" id="fsInput" value="" placeholder="Auto" min="50" max="4000" step="10" />
+          </div>
+          <div class="field-inline">
+            <label for="unitSelect" data-i18n="unit_label">Amplitude unit</label>
+            <select id="unitSelect">
+              <option value="auto" data-i18n="unit_auto">Auto (mV / uV / V)</option>
+              <option value="mV">mV</option>
+              <option value="uV">uV</option>
+              <option value="V">V</option>
+            </select>
+          </div>
+        </div>
+        <button type="button" class="primary-btn" id="analyzeBtn" disabled data-i18n="analyze_btn">Run 13-Class Analysis</button>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title" data-i18n="demo_title">Open-Access Demo ECGs</h2>
+          <span class="panel-meta">PTB-XL F10</span>
+        </div>
+        <div class="demo-list" id="demoList"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title" data-i18n="settings_title">Clinical Rule Settings</h2>
+        </div>
+        <div class="control-group">
+          <span class="control-label" data-i18n="op_label">Operating point (OOF-frozen)</span>
+          <div class="segmented full" id="opGroup">
+            <button type="button" data-op="f1" class="active" data-i18n="op_f1">F1 Balanced</button>
+            <button type="button" data-op="spec90" data-i18n="op_spec90">Spec 90%</button>
+            <button type="button" data-op="spec95" data-i18n="op_spec95">Spec 95%</button>
+          </div>
+        </div>
+        <div class="control-group">
+          <span class="control-label" data-i18n="hr_cutoffs">Sinus rate override cutoffs (bpm)</span>
+          <div class="upload-row">
+            <div class="field-inline">
+              <label for="hrLow" data-i18n="hr_low">Brady &lt;</label>
+              <input type="number" id="hrLow" value="60" min="35" max="75" step="1" />
+            </div>
+            <div class="field-inline">
+              <label for="hrHigh" data-i18n="hr_high">Tachy &gt;</label>
+              <input type="number" id="hrHigh" value="100" min="85" max="140" step="1" />
+            </div>
+          </div>
+        </div>
+        <label class="toggle-row">
+          <span data-i18n="rr_override_label">Hard override NORM on RR range &gt;160 ms</span>
+          <input type="checkbox" id="rrHardToggle" />
+        </label>
+      </section>
+    </aside>
+
+    <!-- Right Main Stage: Summary, 12-Lead ECG Canvas, 13-Class Probs & CaseBank -->
+    <div class="main-stage">
+      <section class="panel">
+        <div class="summary-grid">
+          <div class="diag-box">
+            <div class="diag-label" data-i18n="conclusion_label">Hierarchical hybrid conclusion</div>
+            <div class="diag-main" id="diagMain">—</div>
+            <div class="diag-sub" id="diagSub">—</div>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-k" data-i18n="hr_metric">Ventricular rate</span>
+            <span class="metric-v" id="hrVal">—</span>
+            <span class="metric-note" id="hrNote">—</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-k" data-i18n="rr_metric">RR range</span>
+            <span class="metric-v" id="rrVal">—</span>
+            <span class="metric-note" id="rrNote">—</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-k" data-i18n="qc_metric">Signal QC &amp; Windows</span>
+            <span class="metric-v" id="qcVal">—</span>
+            <span class="metric-note" id="qcNote">—</span>
+          </div>
+        </div>
+        <div class="notice-strip" id="hrNotice"></div>
+        <div class="notice-strip" id="qcNotice"></div>
+        <div class="notice-strip" id="adaptNotice"></div>
+      </section>
+
+      <section class="panel">
+        <div class="ecg-toolbar">
+          <div>
+            <h2 class="panel-title" data-i18n="ecg_title">Standard 12-Lead ECG Waveform (0.05–150 Hz, physical mV)</h2>
+            <span class="panel-meta" id="ecgSubtitle">25 mm/s · 10 mm/mV · Click any lead to zoom</span>
+          </div>
+          <div class="segmented" id="leadViewGroup">
+            <button type="button" data-view="grid" class="active" data-i18n="view_grid">12-Lead Grid</button>
+            <button type="button" data-view="single" data-i18n="view_single">Lead Zoom</button>
+          </div>
+        </div>
+        <div class="ecg-canvas-wrap">
+          <canvas id="ecgCanvas" width="1200" height="420"></canvas>
+        </div>
+        <div class="ecg-pan-bar" id="ecgPanBar">
+          <span class="ecg-pan-range" id="ecgPanRange">0.0 s – 10.0 s / 10.0 s</span>
+          <input type="range" id="ecgPanSlider" min="0" max="0" step="0.1" value="0" aria-label="ECG timeline position" />
+          <button type="button" class="pan-jump-btn" id="jumpPeakBtn" data-i18n="jump_peak_btn">Peak Window</button>
+        </div>
+      </section>
+
+      <div class="analysis-grid">
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title" data-i18n="prob_title">13-Class Calibrated Probabilities</h2>
+            <span class="panel-meta" id="probMeta">Platt-calibrated · Protocol 2</span>
+          </div>
+          <div class="prob-list" id="probList"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title" data-i18n="cb_title">CaseBank Similar Reference ECGs</h2>
+            <span class="panel-meta" id="cbMeta">Top-10 · 65,075 open-access pool</span>
+          </div>
+          <div class="cb-hint" data-i18n="cb_click_hint">Click any reference case row below to visually compare its 12-lead ECG waveform against the current ECG.</div>
+          <div class="notice-strip warn" id="rescueNotice"></div>
+          <div class="notice-strip info" id="oosNotice"></div>
+          <div class="cb-table-wrap">
+            <table class="cb-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th data-i18n="cb_col_sim">Sim</th>
+                  <th data-i18n="cb_col_cohort">Cohort / Demo</th>
+                  <th data-i18n="cb_col_labels">13-Class &amp; OOS Reference Labels</th>
+                </tr>
+              </thead>
+              <tbody id="cbTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer-note">
+    <span data-i18n="disclaimer">Research decision-support tool only. Model outputs, deterministic heart-rate rules, and CaseBank reference cases do not replace clinician interpretation.</span>
+    <span>SE-ResNet1D (5-fold) · 0.05–150 Hz · GPL-3.0</span>
+  </footer>
+
+  <div class="compare-modal" id="cbCompareModal" role="dialog" aria-modal="true" aria-labelledby="cmpModalTitle">
+    <div class="compare-backdrop" id="cmpBackdrop"></div>
+    <div class="compare-dialog">
+      <div class="compare-header">
+        <div>
+          <h3 class="compare-title" id="cmpModalTitle" data-i18n="cmp_title">Visual ECG Comparison: Current vs. CaseBank Reference</h3>
+          <div class="compare-sub" id="cmpModalSub">25 mm/s · 10 mm/mV · 0.05–150 Hz physical mV</div>
+        </div>
+        <div class="compare-controls">
+          <div class="segmented" id="cmpViewGroup">
+            <button type="button" data-mode="grid" class="active" data-i18n="view_grid">12-Lead Grid</button>
+            <button type="button" data-mode="single" data-i18n="view_single">Lead Zoom</button>
+          </div>
+          <select id="cmpLeadSelect" class="cmp-lead-select" aria-label="Select lead">
+            <option value="0">I</option>
+            <option value="1" selected>II</option>
+            <option value="2">III</option>
+            <option value="3">aVR</option>
+            <option value="4">aVL</option>
+            <option value="5">aVF</option>
+            <option value="6">V1</option>
+            <option value="7">V2</option>
+            <option value="8">V3</option>
+            <option value="9">V4</option>
+            <option value="10">V5</option>
+            <option value="11">V6</option>
+          </select>
+          <button type="button" class="compare-close" id="cmpCloseBtn" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="compare-body">
+        <div class="compare-card">
+          <div class="compare-card-head">
+            <span class="compare-badge query" data-i18n="cmp_query_badge">Current ECG</span>
+            <span class="compare-card-meta" id="cmpQueryMeta">—</span>
+          </div>
+          <div class="ecg-canvas-wrap">
+            <canvas id="cmpQueryCanvas" class="cmp-canvas" width="1200" height="320"></canvas>
+          </div>
+        </div>
+        <div class="compare-card">
+          <div class="compare-card-head">
+            <span class="compare-badge ref" id="cmpRefBadge">CaseBank #1</span>
+            <span class="compare-card-meta" id="cmpRefMeta">—</span>
+          </div>
+          <div class="ecg-canvas-wrap">
+            <canvas id="cmpRefCanvas" class="cmp-canvas" width="1200" height="320"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="loading-overlay" id="loadingOverlay">
+    <div class="spinner" aria-label="Analyzing"></div>
+  </div>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

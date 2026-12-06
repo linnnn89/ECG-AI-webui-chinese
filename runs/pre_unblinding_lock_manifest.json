@@ -1,0 +1,139 @@
+{
+  "manifest_version": "pre_unblinding_lock_v1",
+  "locked_at_local": "2026-12-06T17:14:30",
+  "sph_unblinded_at_lock_time": false,
+  "locked_primary_inference_protocol": "Protocol_2_MultiWindow_MechanismSpecific",
+  "locked_primary_model": "SEResNet1D_34_DualPool (5-fold ensemble, 16,781,133 params)",
+  "locked_comparator_model": "Inception1D_100Hz_Strodthoff2021 (5-fold ensemble, 477,197 params)",
+  "locked_hr_rr_primary_rule": "HR < 60 bpm or HR > 100 bpm overrides candidate NORM -> 0; RR range > 160 ms is advisory only (comparator HR+RR reported transparently)",
+  "locked_statistical_analysis_plan": {
+    "primary_endpoint": "13-class Macro-AUROC on SPH primary 13-class cohort (N=21,275, 1 patient=1 earliest index ECG)",
+    "between_model_tests": "Paired bootstrap (2,000 resamples) for Macro-AUROC/AUPRC/ECE/F1; nonparametric paired DeLong + Holm adjustment for 13 per-class AUROC comparisons",
+    "windowing_comparison": "Protocol 2 (locked primary) vs Protocol 1 (centered 10s sensitivity) on SPH primary cohort, focusing on PVC/PAC/2AVB",
+    "operating_points": "Explicit separation of OOF-frozen Spec=0.90/0.95 actual SPH Sens/Spec vs retrospective SPH ROC Sens at Spec=0.90/0.95",
+    "safety_endpoint": "SPH All-Comers (N=24,666; QC pass 24,515): NORM FP reduction among 2,699 pure sinus rate/rhythm variants alongside true-NORM override rate among 13,345 true NORM"
+  },
+  "n_locked_files": 30,
+  "files": {
+    "data/AfterPolish/dev_65075_splits_frozen.csv": {
+      "bytes": 8363586,
+      "sha256": "f831d715798f45b942de08872cb2814100042c560e5ef2bca4322874a36a7c49"
+    },
+    "data/AfterPolish/dev_65075_splits_audit.json": {
+      "bytes": 7102,
+      "sha256": "8d10c8ae3c6991ac8b436ffbf0a4781c8e23f2747211c43a5a578014afc9f56e"
+    },
+    "data/AfterPolish/_cache/cache_manifest_v1.json": {
+      "bytes": 3892,
+      "sha256": "d729eb3d511c27e8cf97539c3bb2aff31cb3624d6f9fd7c16cf3ec6452448dbe"
+    },
+    "runs/se_resnet1d_5fold/fold_0_best.pt": {
+      "bytes": 67272587,
+      "sha256": "60dfc903d9f4cd6a81fa3f6e3d4e82120a6ba46bfc61fd21854e497f1e816b95"
+    },
+    "runs/se_resnet1d_5fold/fold_1_best.pt": {
+      "bytes": 67272587,
+      "sha256": "b247d0e44e7b4254e954d7dc11624a9c130600a3b94c981a6d1938e7d8ef0252"
+    },
+    "runs/se_resnet1d_5fold/fold_2_best.pt": {
+      "bytes": 67272587,
+      "sha256": "3ff7b4135c48a0ce8b6e05ef856150ed9334d7f3ead810d3c3a83a8d14b4335a"
+    },
+    "runs/se_resnet1d_5fold/fold_3_best.pt": {
+      "bytes": 67272587,
+      "sha256": "bf286bd66446c9e3dedf9fa2bd1c5f3e1786c06f4bcd267e809e2d7644639555"
+    },
+    "runs/se_resnet1d_5fold/fold_4_best.pt": {
+      "bytes": 67272587,
+      "sha256": "129d67bbeed15ee579dc6588e59dc5ec780becd9c2da755e798da4184657fc22"
+    },
+    "runs/se_resnet1d_5fold/frozen_platt_calibration_and_thresholds.json": {
+      "bytes": 11274,
+      "sha256": "12695722706d37de8eb9f9a42c7947c772907077542f452300b7e391f96ccfee"
+    },
+    "runs/se_resnet1d_5fold/frozen_protocol2_thresholds_and_audit.json": {
+      "bytes": 16033,
+      "sha256": "9e000c96553e61be9f959e29afd953a00a2467e184348afaeccabe9e7414431b"
+    },
+    "runs/se_resnet1d_5fold/m2_s3_oof_window_comparison.json": {
+      "bytes": 9693,
+      "sha256": "0b1d8ba95e011245b40de38361dbaad2f0ff15df33fe6550673ac5d7b6867eff"
+    },
+    "runs/se_resnet1d_5fold/ptbxl_fold10_internal_test_report.json": {
+      "bytes": 7281,
+      "sha256": "d7942e9be8d67368641025b3266bfb3338886c91007aa3b7780afad7aa8c6739"
+    },
+    "runs/inception1d_5fold/fold_0_best.pt": {
+      "bytes": 1948618,
+      "sha256": "ebee4f223de06ef7d871723121a0543fd1a355deb67b831f4aece42803c17864"
+    },
+    "runs/inception1d_5fold/fold_1_best.pt": {
+      "bytes": 1948618,
+      "sha256": "cc6e9c1b21930fba8b0bdc3b7ee33c2ba7914f0d7809c569128f62a6ff801210"
+    },
+    "runs/inception1d_5fold/fold_2_best.pt": {
+      "bytes": 1948618,
+      "sha256": "6c9fbd18ebe4425dcdc59e780197c3ffd82a389861afd46f7c04ecb88ee7e9a2"
+    },
+    "runs/inception1d_5fold/fold_3_best.pt": {
+      "bytes": 1948618,
+      "sha256": "8d24a3bc40b78456c576d59b23017c0b6ee8640f68df0d9830d0ef101f63d7ad"
+    },
+    "runs/inception1d_5fold/fold_4_best.pt": {
+      "bytes": 1948618,
+      "sha256": "2660be8f2832ff85c3792ef00ebb8ad9ca2ddc922799b8c7d240f8d40bf28c1a"
+    },
+    "runs/inception1d_5fold/frozen_platt_calibration_and_thresholds.json": {
+      "bytes": 11315,
+      "sha256": "606026bfa50a137ccb9000b06af8b85694f8c48d03a7c30ac9f3fd9d32a73aa2"
+    },
+    "runs/inception1d_5fold/frozen_protocol2_thresholds_and_audit.json": {
+      "bytes": 7656,
+      "sha256": "8c660dc93f0e6c42f58ecc69ebcf620e5ea85ddb8976061f07e71aa53bb5813c"
+    },
+    "runs/inception1d_5fold/ptbxl_fold10_internal_test_report.json": {
+      "bytes": 7368,
+      "sha256": "c9e98fc4dff1dd46114dc128a4643cd7b31e752ba831392dc4d953f5124aea95"
+    },
+    "runs/inception1d_5fold/ptbxl_fold10_paired_comparison_vs_se_resnet1d.json": {
+      "bytes": 4175,
+      "sha256": "f1938dd8480036d39ed17a5d122142fb0cfd94cc1ce93b369e31e449952813df"
+    },
+    "runs/hr_rr_rule_module/frozen_hr_rr_rule_validation.json": {
+      "bytes": 2074,
+      "sha256": "2693138dd4d865deed457d1a076168916d6e6bdf6e4c3f7c8723d3513277ed2d"
+    },
+    "code/ecg13/models.py": {
+      "bytes": 11291,
+      "sha256": "8da3423cc3a413fe32f90a94fa51178f8ade991d64318cc711dfaa16cf10d4b2"
+    },
+    "code/ecg13/dataset.py": {
+      "bytes": 5940,
+      "sha256": "18cd5bfd6cc1ee60b6642df86310a48a1a3675802131cde6f258335579778a72"
+    },
+    "code/ecg13/train_5fold.py": {
+      "bytes": 13721,
+      "sha256": "9c976267da978b1c4761383804b92fde8db3ba2f002741ba59feaf5ff209418d"
+    },
+    "code/ecg13/build_waveform_cache.py": {
+      "bytes": 17814,
+      "sha256": "193759f8da66097b938c102965ffa68f5b0f3625b33a99a76a81e33f28ae104e"
+    },
+    "code/ecg13/eval_oof_and_internal_test.py": {
+      "bytes": 27034,
+      "sha256": "511eeaf04ac92bd88766b6bffda87e68fc49ca2d63f38792ecd7001b722fca43"
+    },
+    "code/ecg13/run_d0_se_resnet_p2_thresholds.py": {
+      "bytes": 9784,
+      "sha256": "f60281e871ebb52f6891fd7863ac1075d38097034bbca283e00773f64e0b3613"
+    },
+    "code/ecg13/eval_inception1d_and_compare_f10.py": {
+      "bytes": 24108,
+      "sha256": "1130ff71e86702805a90f5940d8edb64a218c669911082c13e776b3ff31cb048"
+    },
+    "code/ecg13/hr_rr_rule_module.py": {
+      "bytes": 13402,
+      "sha256": "c90d18eb88d90d8c84c1b803d246ce17eb892684d7625cdd1010d70a27afd341"
+    }
+  }
+}
