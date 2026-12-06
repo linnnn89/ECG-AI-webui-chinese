@@ -22,7 +22,7 @@
 **CardioHybrid 13 (v2.0)** is an open-source framework and local WebUI for multi-center resting 12-lead ECG interpretation. It combines a 5-fold 1D convolutional neural network (`SE-ResNet1D` at 500 Hz) with deterministic heart-rate rules and addresses three practical issues common in multi-center ECG modeling:
 
 1. **Combining Full- and Partial-Label Cohorts Without False-Negative Bias**: Exhaustively coded cohorts (`PTB-XL`, `Chapman-Shaoxing & Ningbo`, `CPSC 2018 Extra`) are trained alongside partial-label registries (`CPSC 2018`, `ZZU-ZUA 2026`) using sample-level 13-channel **Masked Binary Cross-Entropy (`pos_weight = 1`)** and per-class two-parameter Platt calibration, so unrecorded conditions are masked out rather than treated as negative labels.
-2. **Separating Sinus Rate/Rhythm Variants from Deep Learning**: Because resting heart-rate cutoffs and sinus-rhythm coding practices differ substantially across hospitals, isolated sinus bradycardia, sinus tachycardia, and sinus arrhythmia are handled by a transparent, site-configurable **ventricular-rate and RR-interval rule module (`wfdb` XQRS)** rather than forced into neural supervision.
+2. **Separating Sinus Rate/Rhythm Variants from Deep Learning**: Because resting heart-rate cutoffs and sinus-rhythm coding practices differ substantially across hospitals, isolated sinus bradycardia, sinus tachycardia, and sinus arrhythmia are handled by a transparent, center-configurable **ventricular-rate and RR-interval rule module (`wfdb` XQRS)** rather than forced into neural supervision.
 3. **Preserving True Voltage Scale & Freezing Before External Validation**: Raw recordings pass a four-step signal quality check (**`QC-1` to `QC-4`** based on IEC 60601-2-25 and PhysioNet/CinC 2011: lead/length completeness, `>= 2.0 s` flatline or dead lead, `>= 20 mV` hardware saturation, and extreme post-high-pass artifact) before `0.05–150 Hz` zero-phase Butterworth bandpass filtering—with per-record Z-score normalization disabled to preserve diagnostic voltage criteria. All 30 model weights, calibration parameters, operating thresholds, and heart-rate rules were frozen under a timestamped local SHA-256 manifest prior to unblinding the external validation set.
 
 ### Target 13-Class Taxonomy
@@ -48,10 +48,10 @@ Six unrestricted open-access adult 12-lead ECG databases were harmonized (`123,1
 | **Blinded External Validation** | **SPH (Shandong Provincial Hospital)** | 21,275 (Primary)<br>24,666 (All-Comers) | https://doi.org/10.6084/m9.figshare.17912444 |
 
 **Blinded SPH External Validation Results (`SE-ResNet1D` 5-fold ensemble, 500 Hz, physical `mV`):**
-- **Primary Endpoint (SPH Primary, `N = 21,275`)**: Macro-AUROC **0.9787** (95% CI, 0.9770–0.9804), Macro-AUPRC **0.7420**, sample-averaged F1 **0.8256**, outperforming a 100 Hz `Inception1D` comparator trained on identical splits (Macro-AUROC 0.9685, `Δ = +0.0102`, `p = 0.0005`).
+- **Primary External Validation (SPH Primary Cohort, `N = 21,275`)**: Macro-AUROC **0.9787** (95% CI, 0.9770–0.9804), Macro-AUPRC **0.7420**, sample-averaged F1 **0.8256**, outperforming a 100 Hz `Inception1D` comparator trained on identical splits (Macro-AUROC 0.9685, `Δ = +0.0102`, `p = 0.0005`).
 - **Pre-Specified High-Specificity Thresholds**: Thresholds frozen on development out-of-fold (OOF) predictions at `Specificity = 0.95` maintained empirical specificities of **0.950–0.989** across all 12 abnormal classes on SPH without site recalibration.
-- **Long-Strip Multi-Window Aggregation (`>10 s`, `n = 5,857`)**: Using 50%-overlapping 10 s windows (taking the maximum probability for paroxysmal `2AVB`/`PVC`/`PAC`, mean for sustained findings, and minimum for `NORM`) improved paroxysmal beat detection over centered 10 s inference (`PVC` ΔAUROC `+0.0322`, `p < 10⁻⁶`; `PAC` ΔAUROC `+0.0340`, `p = 6 × 10⁻⁶`).
-- **SPH All-Comers Evaluation (`N = 24,666`)**: Signal QC rejection rate was **0.61%** (`151 / 24,666`) and `wfdb` XQRS ventricular-rate measurement succeeded in **100.00%** of QC-passed recordings. Applying the locked `<60 / >100 bpm` sinus-rate rule lowered `NORM` false positives among pure sinus rate/rhythm variants (`n = 2,699`) from **40.90% to 22.08%** (sinus bradycardia `30.71% → 1.81%`; sinus tachycardia `14.71% → 2.18%`), while reclassifying **1.59%** (`211 / 13,290`) of true-`NORM` recordings.
+- **Long-Strip Multi-Window Aggregation (`>10 s`, `n = 5,857`)**: Using 50%-overlapping 10 s windows (taking the maximum probability for intermittent `2AVB`/`PVC`/`PAC`, mean for sustained findings, and minimum for `NORM`) improved discrimination of intermittent premature beats over centered 10 s inference (`PVC` ΔAUROC `+0.0322`, `p < 10⁻⁶`; `PAC` ΔAUROC `+0.0340`, `p = 6 × 10⁻⁶`).
+- **SPH All-Comers Evaluation (`N = 24,666`)**: Signal QC rejection rate was **0.61%** (`151 / 24,666`) and `wfdb` XQRS ventricular-rate measurement succeeded in **100.00%** of QC-passed recordings. Applying the locked `<60 / >100 bpm` sinus-rate rule lowered `NORM` false positives among pure sinus rate/rhythm variants (`n = 2,699`) from **40.90% to 22.08%** (sinus bradycardia `30.71% → 1.81%`; sinus tachycardia `14.71% → 2.18%`), while appending a sinus-rate flag to **1.59%** (`211 / 13,290`) of true-`NORM` recordings.
 
 ### WebUI Features
 
@@ -192,8 +192,8 @@ At startup, the service loads `casebank_13class_index.npz`; whenever a user sele
 
 **CardioHybrid 13（v2.0）** 是一套面向多中心 12 导联静息心电图判读的开源分层混合框架与本地 WebUI，由 5 折 `SE-ResNet1D`（500 Hz）深度学习模型与确定性心率规则共同组成，主要针对跨院心电图建模中的三个常见难点设计：
 
-1. **兼容全标注与部分标注队列，避免漏标被误作阴性**：将全标注数据库（`PTB-XL`、`Chapman-Shaoxing & Ningbo`、`CPSC 2018 Extra`）与部分标注数据库（`CPSC 2018`、`ZZU-ZUA 2026`）合并训练时，采用样本级 13 通道 **掩码二元交叉熵损失（Masked BCE，`pos_weight = 1`）** 配合每类双参数 Platt 概率校准，只对队列实际覆盖的诊断类别计算损失，防止未记录的疾病被强行当作阴性样本监督。
-2. **将窦性心率/节律变异独立为确定性规则**：各医院对静息心率临界值及单纯窦性心动过缓、过速、心律不齐的标注习惯差异很大，因此不在神经网络中监督这三类标签，而是在模型推理后交由公开透明、支持站点自定阈值的 **心室率与 RR 间期规则模块（基于 `wfdb` XQRS）** 处理。
+1. **兼容全标注与部分标注队列，避免漏标被误作阴性**：将全标注数据库（`PTB-XL`、`Chapman-Shaoxing & Ningbo`、`CPSC 2018 Extra`）与部分标注数据库（`CPSC 2018`、`ZZU-ZUA 2026`）合并训练时，采用样本级 13 通道 **掩码二元交叉熵损失（Masked BCE，`pos_weight = 1`）** 配合每类双参数 Platt 概率校准，只对队列实际覆盖的诊断类别计算损失，防止未记录的心电诊断类别被强行当作阴性样本监督。
+2. **将窦性心率/节律变异独立为确定性规则**：各医院对静息心率临界值及单纯窦性心动过缓、过速、心律不齐的标注习惯差异很大，因此不在神经网络中监督这三类标签，而是在模型推理后交由公开透明、支持各临床中心自行设定阈值的 **心室率与 RR 间期规则模块（基于 `wfdb` XQRS）** 处理。
 3. **保留真实电压幅值与解盲前参数固化**：原始波形先按 IEC 60601-2-25 与 PhysioNet/CinC 2011 标准执行四项物理信号质控（**`QC-1` 至 `QC-4`**：依次检查导联完整与时长 `>= 10 s`、死导联或连续 `>= 2.0 s` 直线脱落、`>= 20 mV` 硬件饱和截幅、0.5 Hz 去基线后的极端伪差），通过后再做 `0.05–150 Hz` 零相位 Butterworth 诊断带通滤波；全程保留真实毫伏（`mV`）幅值，不做单条记录 Z-score 标准化，以免破坏 LVH 电压或 ST 段偏移等幅值判读依据。全部 30 项模型权重、校准参数、判定阈值与规则脚本均在外部验证集首次解盲前通过本地 SHA-256 校验清单固化留存。
 
 ### 13 分类多标签诊断体系
@@ -206,7 +206,7 @@ At startup, the service loads `casebank_13class_index.npz`; whenever a user sele
 
 ### 六个开源多中心队列与盲法外部验证摘要
 
-整合 6 个无地区限制的开源成人静息 12 导联心电图数据库（原始 `123,177` 条 → 经统一成人入排、起搏心律排除 `n = 1,482`、四项信号质控及跨队列去重核验后保留 `88,238` 条；`0` 处 SHA-256 碰撞，16.4 亿对跨队列波形核验 `0` 处确认近重复）：
+整合 6 个无地区限制的开源成人静息 12 导联心电图数据库（原始 `123,177` 条 → 经统一成人入排、起搏心律排除 `n = 1,482`、四项信号质控及跨队列去重核验后保留 `88,238` 条；`0` 处 SHA-256 碰撞，16.4 亿对跨队列波形核验 `0` 处高度相似重复）：
 
 | 队列角色 | 数据库名称 | 保留例数 | 官方公开仓库 |
 |---|---|---:|---|
@@ -216,13 +216,13 @@ At startup, the service loads `casebank_13class_index.npz`; whenever a user sele
 | 开发集（部分标注 Masked BCE） | **CPSC 2018** | 6,034 | https://physionet.org/content/challenge-2020/1.0.2/ |
 | 开发集（部分标注 Masked BCE） | **ZZU-ZUA 2026** | 12,958 | https://doi.org/10.6084/m9.figshare.31229326 |
 | 独立内部测试集（患者互斥） | **PTB-XL** (Official Fold 10) | 1,888 | https://physionet.org/content/ptb-xl/1.0.3/ |
-| **盲法主外部验证集** | **SPH（山东省立医院）** | 21,275（主队列）<br>24,666（全人群安全性） | https://doi.org/10.6084/m9.figshare.17912444 |
+| **盲法主外部验证集** | **SPH（山东省立医院）** | 21,275（主队列）<br>24,666（连续全人群队列） | https://doi.org/10.6084/m9.figshare.17912444 |
 
 **SPH 盲法一次性解盲关键指标（`SE-ResNet1D` 5 折集成，500 Hz，真实 `mV` 幅值）：**
-- **主终点（SPH 主队列 `N = 21,275`）**：Macro-AUROC **0.9787**（95% CI, 0.9770–0.9804），Macro-AUPRC **0.7420**，逐例平均 F1 **0.8256**，显著优于同划分训练的 100 Hz `Inception1D` 对照模型（Macro-AUROC 0.9685，`Δ = +0.0102`，`p = 0.0005`）。
+- **主要外部验证结果（SPH 主队列 `N = 21,275`）**：Macro-AUROC **0.9787**（95% CI, 0.9770–0.9804），Macro-AUPRC **0.7420**，逐例平均 F1 **0.8256**，显著优于同划分训练的 100 Hz `Inception1D` 对照模型（Macro-AUROC 0.9685，`Δ = +0.0102`，`p = 0.0005`）。
 - **预设高特异度阈值外部适用性**：根据开发集折外预测（out-of-fold, OOF）在 `Specificity = 0.95` 处锁定的阈值直接用于 SPH，无需重新调参，12 类异常的实测特异度保持在 **0.950–0.989**。
-- **长程记录多窗聚合增益（`>10 s`，`n = 5,857`）**：采用 50% 重叠的 10 秒滑窗聚合策略（阵发性 `2AVB`/`PVC`/`PAC` 取各窗最大概率、持续性病变取均值、`NORM` 取最小值，脚本中称 Protocol 2），相比仅取中心 10 秒窗，显著提升了阵发性早搏检出率（`PVC` ΔAUROC `+0.0322`，`p < 10⁻⁶`；`PAC` ΔAUROC `+0.0340`，`p = 6 × 10⁻⁶`）。
-- **SPH 全人群安全性评估（`N = 24,666`）**：信号质控剔除率 **0.61%**（`151 / 24,666`），XQRS 心率检出成功率 **100.00%**；附加 `<60 / >100 bpm` 心率规则后，单纯窦性心律变异（`n = 2,699`）被误判为 `NORM` 的比例由 **40.90%** 降至 **22.08%**（窦性心动过缓 `30.71% → 1.81%`，窦性心动过速 `14.71% → 2.18%`），真 `NORM` 被改判为异常的比例仅 **1.59%**（`211 / 13,290`）。
+- **长程记录多窗聚合增益（`>10 s`，`n = 5,857`）**：采用 50% 重叠的 10 秒滑窗聚合策略（间歇性异常 `2AVB`/`PVC`/`PAC` 取各窗最大概率、持续性表现取均值、`NORM` 取最小值，脚本中称 Protocol 2），相比仅取中心 10 秒窗，显著提升了间歇性早搏的判别效能（`PVC` ΔAUROC `+0.0322`，`p < 10⁻⁶`；`PAC` ΔAUROC `+0.0340`，`p = 6 × 10⁻⁶`）。
+- **SPH 全人群安全性评估（`N = 24,666`）**：信号质控剔除率 **0.61%**（`151 / 24,666`），XQRS 心率检出成功率 **100.00%**；附加 `<60 / >100 bpm` 心率规则后，单纯窦性心律变异（`n = 2,699`）被误判为 `NORM` 的比例由 **40.90%** 降至 **22.08%**（窦性心动过缓 `30.71% → 1.81%`，窦性心动过速 `14.71% → 2.18%`），真 `NORM` 因心率规则被附加窦性心率提示（不再归为纯 `NORM`）的比例仅 **1.59%**（`211 / 13,290`）。
 
 ### WebUI 主要功能
 
@@ -269,7 +269,7 @@ uvicorn code.service.app:APP --host 127.0.0.1 --port 18013
 # 1. 构建统一 500 Hz、0.05–150 Hz 真实 mV 幅值 HDF5 波形缓存（开发集队列）
 python code/ecg13/build_waveform_cache.py
 
-# 2. 生成 5 折分组交叉验证划分（PTB-XL 按 patient_id；无 ID 队列按 12 导联近重复聚类分组）
+# 2. 生成 5 折分组交叉验证划分（PTB-XL 按 patient_id；无 ID 队列按 12 导联高度相似波形聚类分组）
 python code/ecg13/build_dev_splits.py
 
 # 3. 训练主模型 5 折 SE-ResNet1D（500 Hz，样本级 Masked BCE，pos_weight=1）
