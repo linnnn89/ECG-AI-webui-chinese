@@ -458,6 +458,115 @@ class HybridECG13Engine:
             "oos_summary": top_oos_summary,
         }
 
+    def _summarize_windows_and_anomalies(
+        self,
+        win_probs: np.ndarray,
+        valid_starts: List[int],
+        thr_map: Dict[str, float],
+        agg_probs: np.ndarray,
+        triggered: Dict[str, bool],
+        pathology: List[str],
+    ) -> Tuple[List[Dict], List[Dict], List[Dict], Dict]:
+        """Summarize every QC-passing 10 s window and auto-capture transient anomalies diluted by mean."""
+        abn_probs_per_win = win_probs[:, 1:]  # (W, 12)
+        win_max_abn = abn_probs_per_win.max(axis=1)
+        win_max_cls_idx = abn_probs_per_win.argmax(axis=1) + 1
+
+        window_summaries: List[Dict] = []
+        abnormal_windows: List[Dict] = []
+
+        for w_i, st in enumerate(valid_starts):
+            start_s = round(st / float(TARGET_FS), 2)
+            end_s = round((st + TARGET_LEN) / float(TARGET_FS), 2)
+            top_c = CLASSES_13[int(win_max_cls_idx[w_i])]
+
+            win_trig: List[str] = []
+            win_trig_probs: Dict[str, float] = {}
+            for idx, cname in enumerate(CLASSES_13[1:], start=1):
+                p_val = float(win_probs[w_i, idx])
+                if p_val >= thr_map[cname]:
+                    win_trig.append(cname)
+                    win_trig_probs[cname] = round(p_val, 4)
+
+            summary = {
+                "window_index": int(w_i),
+                "start_sample": int(st),
+                "start_s": start_s,
+                "end_s": end_s,
+                "top_abnormal_class": top_c,
+                "top_abnormal_prob": round(float(win_max_abn[w_i]), 4),
+                "norm_prob": round(float(win_probs[w_i, 0]), 4),
+                "triggered_classes": win_trig,
+                "triggered_probs": win_trig_probs,
+            }
+            window_summaries.append(summary)
+            if win_trig:
+                diluted = [c for c in win_trig if c in SUSTAINED_CLASSES and not triggered.get(c, False)]
+                abnormal_windows.append({
+                    **summary,
+                    "diluted_by_mean_classes": diluted,
+                })
+
+        transient_window_alerts: List[Dict] = []
+        for idx, cname in enumerate(CLASSES_13):
+            if cname not in SUSTAINED_CLASSES or triggered.get(cname, False):
+                continue
+            thr = float(thr_map[cname])
+            hit_indices = np.where(win_probs[:, idx] >= thr)[0]
+            if len(hit_indices) == 0:
+                continue
+            best_hit = int(hit_indices[int(np.argmax(win_probs[hit_indices, idx]))])
+            transient_window_alerts.append({
+                "class": cname,
+                "name_en": CLASS_NAMES[cname]["en"],
+                "name_zh": CLASS_NAMES[cname]["zh"],
+                "peak_prob": round(float(win_probs[best_hit, idx]), 4),
+                "mean_prob": round(float(agg_probs[idx]), 4),
+                "threshold": round(thr, 4),
+                "hit_windows": int(len(hit_indices)),
+                "total_windows": int(win_probs.shape[0]),
+                "best_window_index": best_hit,
+                "best_window_start_s": round(valid_starts[best_hit] / float(TARGET_FS), 2),
+                "best_window_end_s": round((valid_starts[best_hit] + TARGET_LEN) / float(TARGET_FS), 2),
+                "windows": [
+                    {
+                        "window_index": int(hi),
+                        "start_s": round(valid_starts[int(hi)] / float(TARGET_FS), 2),
+                        "end_s": round((valid_starts[int(hi)] + TARGET_LEN) / float(TARGET_FS), 2),
+                        "prob": round(float(win_probs[int(hi), idx]), 4),
+                    }
+                    for hi in hit_indices
+                ],
+            })
+
+        # Sort transient alerts by excess above threshold descending
+        transient_window_alerts.sort(
+            key=lambda a: -(a["peak_prob"] - a["threshold"])
+        )
+
+        # Select peak window: prioritize triggered pathology, then transient alerts, then raw max abnormal prob
+        focus_classes = pathology or [a["class"] for a in transient_window_alerts]
+        if focus_classes:
+            focus_idxs = [CLASSES_13.index(c) for c in focus_classes]
+            sub = win_probs[:, focus_idxs]
+            best_w = int(np.argmax(sub.max(axis=1)))
+            best_c_local = int(np.argmax(sub[best_w]))
+            best_c = focus_classes[best_c_local]
+            best_prob = float(sub[best_w, best_c_local])
+        else:
+            best_w = int(np.argmax(win_max_abn))
+            best_c = CLASSES_13[int(win_max_cls_idx[best_w])]
+            best_prob = float(win_max_abn[best_w])
+
+        peak_window_meta = {
+            "window_index": best_w,
+            "start_s": round(valid_starts[best_w] / float(TARGET_FS), 2),
+            "end_s": round((valid_starts[best_w] + TARGET_LEN) / float(TARGET_FS), 2),
+            "top_abnormal_class": best_c,
+            "top_abnormal_prob": round(best_prob, 4),
+        }
+        return window_summaries, abnormal_windows, transient_window_alerts, peak_window_meta
+
     def analyze(
         self,
         raw_sig: np.ndarray,
@@ -529,6 +638,8 @@ class HybridECG13Engine:
         thr_map = self.thresholds[op_key]
         peak_window_meta: Optional[Dict] = None
         window_summaries: List[Dict] = []
+        abnormal_windows: List[Dict] = []
+        transient_window_alerts: List[Dict] = []
 
         if qc_all_failed:
             agg_probs = np.zeros(13, dtype=np.float32)
@@ -554,40 +665,31 @@ class HybridECG13Engine:
             }
         else:
             win_probs = self._infer_windows(np.stack(valid_windows, axis=0))  # (W, 13)
-            # Time-MAX across QC-filtered windows for abnormal detection + min for NORM
+            # Protocol 2 mechanism-specific multi-window aggregation:
+            #   min for NORM, max for paroxysmal (2AVB, PVC, PAC), mean for 9 sustained classes
             agg_probs = np.zeros(13, dtype=np.float32)
             for i, c in enumerate(CLASSES_13):
                 if c == "NORM":
                     agg_probs[i] = float(win_probs[:, i].min())
-                else:
+                elif c in PAROXYSMAL_CLASSES:
                     agg_probs[i] = float(win_probs[:, i].max())
-
-            # Identify the 10 s window achieving the highest abnormal probability (time-MAX peak window)
-            abn_probs_per_win = win_probs[:, 1:]  # (W, 12)
-            win_max_abn = abn_probs_per_win.max(axis=1)
-            win_max_cls_idx = abn_probs_per_win.argmax(axis=1) + 1
-            for w_i, st in enumerate(valid_starts):
-                top_c = CLASSES_13[int(win_max_cls_idx[w_i])]
-                window_summaries.append({
-                    "start_s": round(st / float(TARGET_FS), 2),
-                    "end_s": round((st + TARGET_LEN) / float(TARGET_FS), 2),
-                    "top_abnormal_class": top_c,
-                    "top_abnormal_prob": round(float(win_max_abn[w_i]), 4),
-                    "norm_prob": round(float(win_probs[w_i, 0]), 4),
-                })
-
-            best_w = int(np.argmax(win_max_abn))
-            best_c = CLASSES_13[int(win_max_cls_idx[best_w])]
-            peak_window_meta = {
-                "window_index": best_w,
-                "start_s": round(valid_starts[best_w] / float(TARGET_FS), 2),
-                "end_s": round((valid_starts[best_w] + TARGET_LEN) / float(TARGET_FS), 2),
-                "top_abnormal_class": best_c,
-                "top_abnormal_prob": round(float(win_max_abn[best_w]), 4),
-            }
+                else:
+                    agg_probs[i] = float(win_probs[:, i].mean())
 
             triggered = {c: bool(agg_probs[i] >= thr_map[c]) for i, c in enumerate(CLASSES_13)}
             pathology = [c for c in CLASSES_13 if c != "NORM" and triggered[c]]
+
+            window_summaries, abnormal_windows, transient_window_alerts, peak_window_meta = (
+                self._summarize_windows_and_anomalies(
+                    win_probs=win_probs,
+                    valid_starts=valid_starts,
+                    thr_map=thr_map,
+                    agg_probs=agg_probs,
+                    triggered=triggered,
+                    pathology=pathology,
+                )
+            )
+            best_w = int(peak_window_meta["window_index"])
 
             # Deterministic ventricular-rate / RR-interval post-processing module
             hr_sig = center_sig if center_sig.shape[1] >= TARGET_LEN else valid_windows[0]
@@ -640,7 +742,11 @@ class HybridECG13Engine:
         wf_preview = np.round(preview_src[:, ::step], 4).tolist()
         preview_dur = round(preview_src.shape[1] / float(TARGET_FS), 2)
         default_view_start_s = 0.0
-        if peak_window_meta is not None and preview_dur > 10.0 and final_labels and final_labels[0] not in ("NORM", "QC_REJECTED"):
+        has_captured_anomaly = bool(
+            (final_labels and final_labels[0] not in ("NORM", "QC_REJECTED"))
+            or transient_window_alerts
+        )
+        if peak_window_meta is not None and preview_dur > 10.0 and has_captured_anomaly:
             default_view_start_s = float(peak_window_meta["start_s"])
         elif preview_dur > 10.0:
             default_view_start_s = round(max(0.0, (preview_dur - 10.0) / 2.0), 2)
@@ -666,9 +772,15 @@ class HybridECG13Engine:
                 **sig_meta,
                 "windows_evaluated": len(valid_windows),
                 "windows_qc_rejected": qc_rejected_windows,
-                "protocol": "Time-MAX + Per-Window QC-1..4 Peak Filter" if len(valid_windows) > 1 else "10 s Single-Window + QC-1..4",
+                "protocol": (
+                    "Protocol 2 (Max: 2AVB/PVC/PAC · Mean: 9 Sustained · Min: NORM) + Auto Window Capture"
+                    if len(valid_windows) > 1
+                    else "10 s Single-Window + QC-1..4"
+                ),
                 "peak_window": peak_window_meta,
                 "windows": window_summaries,
+                "abnormal_windows": abnormal_windows,
+                "transient_window_alerts": transient_window_alerts,
                 "rejected_windows": rejected_windows_meta,
                 "adaptation": adaptation_report,
             },

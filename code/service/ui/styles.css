@@ -579,7 +579,7 @@ body {
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--bg-surface);
   color: var(--accent);
   font-size: var(--text-sm);
   font-weight: 500;
@@ -589,6 +589,22 @@ body {
 
 .pan-jump-btn:hover {
   background: var(--accent-soft);
+}
+
+.notice-jump-btn {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.72);
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notice-jump-btn:hover {
+  background: #ffffff;
 }
 
 /* Two-Column Bottom Stage: 13-Class Probs + CaseBank */

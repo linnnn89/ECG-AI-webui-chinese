@@ -52,8 +52,12 @@
       offline_prefix: "服务离线",
       cb_disabled: "未启用",
       cb_meta_fmt: (k, n, sim) => `Top-${k} · 参考库 ${n} 例 · 平均相似度 ${sim}%`,
-      protocol_multi: "时间 MAX + 逐窗 QC-1..4 异常峰值过滤",
-      protocol_single: "10 秒单窗 + QC-1..4 异常峰值过滤",
+      protocol_multi: "机理分层多窗（阵发MAX / 持续MEAN / 正常MIN）+ 逐窗异常抓取",
+      protocol_single: "10 秒单窗 + QC-1..4 质控",
+      transient_prefix: "单窗一过性异常自动抓取提示：",
+      transient_body: (items) =>
+        `以下持续性类别在全记录均值聚合下未达总阈值，但已在单个 10 秒时间窗内越过判定阈值，请点击跳转波形复核：${items}`,
+      transient_jump: (s, e) => `定位 ${s}–${e} s`,
       single_lead_title: (lead, s, e) => `导联 ${lead}（${s}–${e} s · 10 mm/mV · 轻点返回总览 / 左右拖拉全长）`,
       qc_pass: "质控通过",
       qc_fail: "质控拒诊",
@@ -140,8 +144,12 @@
       offline_prefix: "Offline",
       cb_disabled: "Disabled",
       cb_meta_fmt: (k, n, sim) => `Top-${k} · ${n} pool · Mean Sim ${sim}%`,
-      protocol_multi: "Time-MAX + Per-Window QC-1..4 Peak Filter",
-      protocol_single: "10 s Single-Window + QC-1..4 Peak Filter",
+      protocol_multi: "Protocol 2 (Max/Mean/Min) + Auto Window Capture",
+      protocol_single: "10 s Single-Window + QC-1..4",
+      transient_prefix: "Transient single-window anomaly captured: ",
+      transient_body: (items) =>
+        `Mean-pooled record score remained below cutoff, but >=1 individual 10 s window exceeded threshold: ${items}`,
+      transient_jump: (s, e) => `Jump ${s}–${e} s`,
       single_lead_title: (lead, s, e) => `Lead ${lead} (${s}–${e} s · 10 mm/mV · Click to return / Drag to pan)`,
       qc_pass: "QC Pass",
       qc_fail: "QC Rejected",
@@ -386,6 +394,29 @@
       hrNotice.className = "notice-strip info show";
     } else {
       hrNotice.className = "notice-strip";
+    }
+
+    const transientNotice = $("transientNotice");
+    const tAlerts = sm.transient_window_alerts || [];
+    if (tAlerts.length > 0) {
+      const desc = tAlerts
+        .map((a) => {
+          const name = lang === "zh" ? a.name_zh : a.name_en;
+          return `${a.class} (${name}: ${a.best_window_start_s}–${a.best_window_end_s} s, peak ${(a.peak_prob * 100).toFixed(1)}% / mean ${(a.mean_prob * 100).toFixed(1)}%)`;
+        })
+        .join(lang === "zh" ? "；" : "; ");
+      const btns = tAlerts
+        .map((a) => `<button type="button" class="notice-jump-btn" data-jump-sec="${a.best_window_start_s}">${escapeHtml(a.class)}: ${escapeHtml(t("transient_jump")(a.best_window_start_s, a.best_window_end_s))}</button>`)
+        .join("");
+      transientNotice.innerHTML = `<strong>${escapeHtml(t("transient_prefix"))}</strong>${escapeHtml(t("transient_body")(desc))}${btns}`;
+      transientNotice.querySelectorAll(".notice-jump-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          setViewStartSec(parseFloat(btn.getAttribute("data-jump-sec")) || 0);
+        });
+      });
+      transientNotice.className = "notice-strip warn show";
+    } else {
+      transientNotice.className = "notice-strip";
     }
 
     const qcNotice = $("qcNotice");
