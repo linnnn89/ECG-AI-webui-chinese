@@ -1,7 +1,7 @@
 {
-  "title": "CardioHybrid 13: A Hierarchical Hybrid 13-Class Multi-Label 12-Lead ECG Interpretation Framework & Bilingual Clinical WebUI (v2.0)",
+  "title": "CardioHybrid 13: A Hierarchical Hybrid 13-Class Multi-Label 12-Lead ECG Interpretation Framework & Bilingual Clinical WebUI (v2.1)",
   "upload_type": "software",
-  "description": "Open-source software for CardioHybrid 13 (v2.0), a hierarchical hybrid 13-class multi-label 12-lead ECG interpretation framework combining sample-level masked binary cross-entropy training (SE-ResNet1D 500 Hz and Inception1D 100 Hz), per-class Platt recalibration, pre-specified mechanism-specific multi-window aggregation (Protocol 2), IEC 60601-2-25 / CinC 2011 four-stage physical signal QC, a standalone deterministic wfdb XQRS ventricular-rate/RR-interval rule module, 91-dimensional CaseBank nearest-neighbor retrieval with matched-scale visual ECG comparison, and a FastAPI + bilingual (ZH/EN) hospital-standard 3x4 + 10 s rhythm-strip WebUI. Strictly open-access multi-center development and validation only; no private hospital records, patient identifiers, or raw waveforms are included.",
+  "description": "Open-source software for CardioHybrid 13 (v2.1), a hierarchical hybrid 13-class multi-label 12-lead ECG interpretation framework combining sample-level masked binary cross-entropy training (SE-ResNet1D 500 Hz and Inception1D 100 Hz), per-class Platt recalibration, pre-specified mechanism-specific multi-window aggregation (Protocol 2) with transient anomaly auto-capture, IEC 60601-2-25 / CinC 2011 four-stage physical signal QC, a standalone deterministic wfdb XQRS ventricular-rate/RR-interval rule module, multi-granularity hubness-corrected CaseBank v2 retrieval (whitened penultimate embeddings + median/outlier beat morphology + CSLS) with matched-scale visual ECG comparison, and a FastAPI + bilingual (ZH/EN) hospital-standard 3x4 + 10 s rhythm-strip WebUI. Strictly open-access multi-center development and validation only; no private hospital records, patient identifiers, or raw waveforms are included.",
   "creators": [
     {
       "name": "Lin, Nan",
@@ -23,7 +23,7 @@
     "PyTorch",
     "health informatics"
   ],
-  "version": "2.0.0",
+  "version": "2.1.0",
   "access_right": "open",
   "language": "eng"
 }

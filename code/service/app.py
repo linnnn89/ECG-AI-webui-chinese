@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 app.py
-FastAPI backend for the 13-Class Hierarchical Hybrid 12-Lead ECG Interpretation WebUI (v2.0).
+FastAPI backend for the 13-Class Hierarchical Hybrid 12-Lead ECG Interpretation WebUI (v2.1).
 Integrates:
   - 5-fold SE-ResNet1D (500 Hz, physical mV, 0.05-150 Hz zero-phase diagnostic filter)
   - Per-class 2-parameter Platt recalibration & Protocol 2 mechanism-specific multi-window pooling
   - Standalone deterministic ventricular-rate / RR-interval rule module (wfdb XQRS)
-  - 13-class CaseBank Top-K pure-vector similarity retrieval & sub-threshold rescue alerts
+  - Stage 2 CaseBank v2 multi-granularity hubness-corrected retrieval (penultimate PCA + median/outlier beat + CSLS)
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from .layout import Layout, detect_layout
 
 APP = FastAPI(
     title="CardioHybrid 13 — 12-Lead ECG Interpretation Service",
-    version="2.0.0",
+    version="2.1.0",
 )
 
 PTB = os.path.join(ROOT, "data", "ptbxl")

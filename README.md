@@ -57,7 +57,7 @@ Six unrestricted open-access adult 12-lead ECG databases were harmonized (`123,1
 
 - **Standard 12-Lead ECG Paper (`3×4 + 10 s Lead II Rhythm Strip`)**: Square `1 mm × 1 mm` millimeter grid locked to **`25 mm/s`** (`1 major square = 0.20 s`) and **`10 mm/mV`** (`2 major squares = 1.0 mV`), with `1 mV / 0.2 s` calibration pulses, 2.5 s lead-switch markers, and **250 Hz peak-preserving rendering**.
 - **Per-Window Quality Filtering, Protocol 2 Aggregation & Auto Anomaly Capture**: Automatically skips artifact-contaminated (`>= 20 mV` or spike/flatline) 10 s sub-windows, applies Protocol 2 mechanism-specific pooling (`max` for `2AVB`/`PVC`/`PAC`, `mean` for 9 sustained classes, `min` for `NORM`), auto-captures transient sustained-class single-window threshold crossings that would otherwise be diluted by `mean` (`transient_window_alerts` + one-click timeline jump), and supports horizontal drag-panning across full strips. Also ships a standalone batch CLI (`python -m code.service.capture_window_anomalies`) to export every captured 10 s abnormal sub-window.
-- **Side-by-Side Reference Case Comparison (CaseBank)**: Retrieves the Top-10 closest ECGs from an index of the `65,075` development recordings (containing zero SPH external validation cases) using a 91-dimensional prediction/feature vector. Clicking any row opens a matched-scale (`25 mm/s · 10 mm/mV`) comparison modal showing the **current ECG vs. the reference ECG** in `3×4 + 1` or synchronized single-lead view.
+- **Side-by-Side Reference Case Comparison (CaseBank v2)**: Retrieves the Top-10 closest ECGs from an index of the `65,075` development recordings (containing zero SPH external validation cases) using a multi-granularity hubness-corrected representation: 5-fold `SE-ResNet1D` penultimate PCA-64 whitened embeddings (`320`-dim) + 100 Hz 12-lead median-beat PCA-128 whitened morphology (`128`-dim) ranked via Cross-Domain Similarity Local Scaling (`CSLS`, `k = 10`) to Top-200 candidates, refined by adaptive orthogonal SVD-128 outlier-beat MaxSim. Clicking any row opens a matched-scale (`25 mm/s · 10 mm/mV`) comparison modal showing the **current ECG vs. the reference ECG** in `3×4 + 1` or synchronized single-lead view.
 - **Multi-Format Upload & Auto-Standardization**: Accepts `.npy`, `.npz`, `.csv`/`.tsv`/`.txt`, `.mat`, and WFDB (`.hea` + `.dat`) files; automatically handles differing sampling rates (`Hz`), voltage units (`mV` / `uV` / `V`, using spike-robust quantiles so localized `>= 20 mV` clipping still fails `QC-3` rather than being mistaken for `uV`), transposed arrays, time columns, and non-standard lead orders.
 
 ### Quick Start
@@ -159,6 +159,7 @@ At startup, the service loads `casebank_13class_index.npz`; whenever a user sele
 │   ├── ecg13/                          # Training, calibration, HR rules, CaseBank audit & index builders
 │   │   ├── models.py                   # SE-ResNet1D (500 Hz) & Inception1D (100 Hz)
 │   │   ├── hr_rr_rule_module.py        # Deterministic wfdb XQRS ventricular-rate & RR-interval module
+│   │   ├── casebank_v2.py              # CaseBank v2 (Route 1+2 Fusion: penultimate PCA + median/outlier beat + CSLS)
 │   │   ├── run_casebank_retrieval_audit.py
 │   │   └── build_webui_assets.py
 │   ├── service/                        # FastAPI service & bilingual clinical WebUI
@@ -229,7 +230,7 @@ At startup, the service loads `casebank_13class_index.npz`; whenever a user sele
 
 - **医院标准 12 导联心电图纸（`3×4 + 10 秒 II 导联长节律条`）**：按 **`1 mm × 1 mm` 正方形毫米格** 绘制，横轴锁定 **`25 mm/s`**（1 大格 = `0.20 s`），纵轴锁定 **`10 mm/mV`**（2 大格 = `1.0 mV`），附带左侧 `1 mV / 0.2 s` 定标方波、2.5 s 导联切换短标线与 **250 Hz 峰值保留绘制**。
 - **逐窗质控过滤、Protocol 2 分层聚合与逐窗异常自动抓取**：自动跳过存在严重伪差或饱和（`>= 20 mV`）的 10 秒子窗；严格按论文 Protocol 2 执行机理分层聚合（阵发性 `2AVB`/`PVC`/`PAC` 取各窗最大概率 `max`、9 类持续性异常取均值 `mean`、`NORM` 取 `min`），同时内置**单窗一过性异常自动抓取**——当某 10 秒子窗越过持续性类别阈值但被全长均值拉低未总触发时，界面自动弹窗并支持一键跳转定位该 10 秒异常窗；另附批量自动抓取脚本 `python -m code.service.capture_window_anomalies --input <文件或目录>`，可导出全部异常时间窗明细与 10 秒波形片段。
-- **CaseBank 相似参考病例同比例对比**：索引仅包含 `65,075` 例开源开发集心电图（不含任何 SPH 外部验证样本），按 91 维模型预测与波形特征检索最相近的 Top-10 病例；点击右侧表格任意行即可打开同比例（`25 mm/s · 10 mm/mV`）对比视图，支持 **当前心电图 vs. 参考病例** 的 `3×4 + 1` 总览及单导联同步放大核对。
+- **CaseBank v2 相似参考病例同比例对比**：索引仅包含 `65,075` 例开源开发集心电图（不含任何 SPH 外部验证样本），采用多粒度去枢纽化检索算法——融合 5 折 `SE-ResNet1D` 倒数第二层白化表征（320 维）与 100 Hz 12 导联中位心搏白化形态（128 维），先经局部缩放相似度（CSLS，`k = 10`）初筛 Top-200 候选，再按查询心电图最异常心搏的偏离度自适应加权异常心搏最大相似度（SVD-128）复排输出 Top-10；点击右侧表格任意行即可打开同比例（`25 mm/s · 10 mm/mV`）对比视图，支持 **当前心电图 vs. 参考病例** 的 `3×4 + 1` 总览及单导联同步放大核对。
 - **多格式上传与自动标准化**：支持 `.npy`、`.npz`、`.csv`/`.tsv`/`.txt`、`.mat` 及 WFDB（`.hea` + `.dat`）；自动识别不同采样率（`Hz`）、幅值单位（`mV` / `uV` / `V`，通过抗尖峰分位数判断，避免将局部 `>= 20 mV` 硬件饱和误判为 `uV` 而漏过 `QC-3` 检查）、矩阵转置、单调时间列及乱序导联重排。
 
 ### 快速启动

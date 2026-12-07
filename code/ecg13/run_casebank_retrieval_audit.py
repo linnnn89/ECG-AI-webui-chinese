@@ -1,31 +1,37 @@
 """
-Post-Unblinding Exploratory CaseBank Retrieval & Missed-Diagnosis Rescue Audit
-(13-Class SE-ResNet1D Hybrid Framework -> Blinded SPH All-Comers Cohort).
+Stage 2 Exploratory CaseBank Retrieval Audit (CaseBank v2: Route 1+2 Fusion)
+(13-Class SE-ResNet1D Hybrid Framework -> Held-Out SPH All-Comers Cohort).
 
-Faithfully reproduces the V3 CaseBank pure-vector retrieval design:
-  - 91-dim retrieval vector: [13 calibrated P2 probs, 13 threshold margins (p - thr_f1),
-    65 waveform summary features (per-lead mean/std/min/max/mean_sq x 12 + global 5)]
-  - Z-standardized using reference-set statistics; cosine similarity rescaled to [0, 1].
-  - Strictly read-only on frozen Protocol 2 probabilities and cached 0.05-150 Hz mV HDF5s.
-  - Zero SPH records indexed in CaseBank (reference pool = Dev 65,075 only).
+Multi-granularity hubness-corrected retrieval design (strictly derivation-fitted; zero SPH records indexed):
+  1. Global deep representation: 5-fold SE-ResNet1D penultimate dual-pooling embeddings
+     (5 x 1024-dim -> per-fold PCA-64 whitened & L2-normalized -> 320-dim).
+  2. Dominant beat morphology: 100 Hz 12-lead R-peak-aligned median beat ([-250, +450] ms,
+     840-dim -> PCA-128 whitened & L2-normalized -> 128-dim), fused with global embedding
+     into a 448-dim L2-normalized coarse descriptor (weights 0.70 / 0.30).
+  3. Hubness reduction (CSLS, k = 10): Cross-Domain Similarity Local Scaling using
+     derivation-only reference neighborhood mean cosine r_T to retrieve Top-200 candidates.
+  4. Adaptive local outlier-beat refinement: uncentered orthogonal SVD-128 beat subspace
+     evaluates MaxSim between the query's most deviant beat and candidate outlier/median
+     beats, weighted by query beat deviance w2 = min(0.35, 0.10 + 0.50 * outlier_dist).
+  5. Symmetric per-row int8 storage identical to deployed WebUI (code/service/engine13.py).
 
 Evaluates:
-  1. Target 13-class False-Negative (FN) Rescue: when SE-ResNet1D (P2) misses a true
-     abnormal class at frozen OOF F1 thresholds, how often does CaseBank Top-5 / Top-10
-     retrieve at least one matching reference case vs prevalence-aware random expectation?
-  2. Out-of-Scope (OOS) Term Retrieval (Expanded Experimental vs Restricted Control vs
-     Prevalence-Aware Random vs 50x Equal-Size Subsampling + exact McNemar & paired bootstrap).
-  3. Same-Target-13-Class Retrieval stability & Precision@10 trade-off.
+  1. Target 13-class False-Negative (FN) Recall at frozen derivation F1 thresholds.
+  2. Out-of-Scope (OOS) 11-term Retrieval (Expanded n=65,075 vs 13-Class-Only Control n=49,999,
+     50x Equal-Size Subsampling, Prevalence-Aware Random, exact McNemar & paired bootstrap).
+  3. Same-Target-13-Class Retrieval stability & Precision@10.
+  4. Single-query end-to-end CPU Stage 2 retrieval latency over 65,075 reference ECGs.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import math
 import os
+import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, Tuple
 
 import h5py
 import numpy as np
@@ -34,6 +40,25 @@ import torch
 from scipy.stats import binomtest
 
 BASE = Path(os.environ.get("ECG_AI_ROOT", str(Path(__file__).resolve().parents[2])))
+if str(BASE / "code") not in sys.path:
+    sys.path.insert(0, str(BASE / "code"))
+
+from ecg13.casebank_v2 import (
+    COARSE_TOPK,
+    CSLS_K,
+    OUTLIER_MED_DISCOUNT,
+    W2_BASE,
+    W2_MAX,
+    W2_SLOPE,
+    extract_beat_morphology_batch,
+    fit_casebank_index_from_raw,
+    search_route12_batch_gpu,
+    search_route12_single_cpu,
+    transform_queries_batch,
+    transform_query_from_index,
+)
+from ecg13.models import SEResNet1D
+
 DEV_SPLITS_CSV = BASE / "data/AfterPolish/dev_65075_splits_frozen.csv"
 DEV_CACHE_DIR = BASE / "data/AfterPolish/_cache"
 SPH_H5 = BASE / "data/AfterPolish/_cache_sph/sph_0p05_150hz_mv.h5"
@@ -48,7 +73,7 @@ CLASSES_13 = [
 ]
 ABNORMAL_12 = CLASSES_13[1:]
 
-# Cross-center harmonized auditable OOS clinical terminology dictionary
+# Cross-center harmonized auditable OOS clinical terminology dictionary (11 terms)
 OOS_TERMS = [
     "SINUS_BRADY",
     "SINUS_TACHY",
@@ -109,12 +134,13 @@ CODE_TO_OOS_TERM = {
     "108": "IVCD",
 }
 
+# Exact cohort keys matching dev_65075_splits_frozen.csv
 COHORT_H5_MAP = {
-    "PTB-XL": DEV_CACHE_DIR / "ptbxl_0p05_150hz_mv.h5",
-    "Chapman-Ningbo": DEV_CACHE_DIR / "chapman_0p05_150hz_mv.h5",
-    "CPSC 2018 Extra": DEV_CACHE_DIR / "cpsc_2018_extra_0p05_150hz_mv.h5",
-    "CPSC 2018": DEV_CACHE_DIR / "cpsc_2018_0p05_150hz_mv.h5",
-    "ZZU-ZUA 2026": DEV_CACHE_DIR / "zzu_critical_2026_0p05_150hz_mv.h5",
+    "ptbxl": DEV_CACHE_DIR / "ptbxl_0p05_150hz_mv.h5",
+    "chapman": DEV_CACHE_DIR / "chapman_0p05_150hz_mv.h5",
+    "cpsc_2018_extra": DEV_CACHE_DIR / "cpsc_2018_extra_0p05_150hz_mv.h5",
+    "cpsc_2018": DEV_CACHE_DIR / "cpsc_2018_0p05_150hz_mv.h5",
+    "zzu_critical_2026": DEV_CACHE_DIR / "zzu_critical_2026_0p05_150hz_mv.h5",
 }
 
 
@@ -129,53 +155,6 @@ def parse_oos_matrix(series: pd.Series) -> np.ndarray:
             if mapped is not None:
                 mat[row_i, OOS_TERM_TO_IDX[mapped]] = 1
     return mat
-
-
-def compute_65_waveform_features(sig_12x5000: np.ndarray) -> np.ndarray:
-    """65 basic waveform features matching V3: per-lead (mean, std, min, max, mean_sq) x 12 + global 5."""
-    x = sig_12x5000.astype(np.float64, copy=False)
-    m = x.mean(axis=1)
-    s = x.std(axis=1)
-    mn = x.min(axis=1)
-    mx = x.max(axis=1)
-    msq = (x * x).mean(axis=1)
-    g = np.array([x.mean(), x.std(), x.min(), x.max(), (x * x).mean()], dtype=np.float64)
-    return np.concatenate([m, s, mn, mx, msq, g], axis=0).astype(np.float32)
-
-
-def extract_dev_waveform_features(dev_df: pd.DataFrame) -> np.ndarray:
-    feats = np.zeros((len(dev_df), 65), dtype=np.float32)
-    for cohort_name, h5_path in COHORT_H5_MAP.items():
-        idx_rows = np.where(dev_df["cohort"].values == cohort_name)[0]
-        if len(idx_rows) == 0:
-            continue
-        h5_indices = dev_df["h5_index"].values[idx_rows]
-        with h5py.File(h5_path, "r") as f:
-            offsets = f["offsets"][:]
-            c_starts = f["center10s_starts"][:]
-            signals = f["signals"]
-            for row_pos, hi in zip(idx_rows, h5_indices):
-                st = int(c_starts[hi])
-                seg = signals[:, st : st + 5000]
-                feats[row_pos] = compute_65_waveform_features(seg)
-    return feats
-
-
-def extract_sph_waveform_features(sph_tar_members: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Return (union_indices for sph_tar_members, 65-dim waveform features)."""
-    with h5py.File(SPH_H5, "r") as f:
-        h5_members = [m.decode("utf-8") if isinstance(m, bytes) else str(m) for m in f["tar_members"][:]]
-        member_to_idx = {m: i for i, m in enumerate(h5_members)}
-        u_idx = np.array([member_to_idx[str(m)] for m in sph_tar_members], dtype=np.int64)
-        offsets = f["offsets"][:]
-        c_starts = f["center10s_starts"][:]
-        signals = f["signals"]
-        feats = np.zeros((len(u_idx), 65), dtype=np.float32)
-        for i, hi in enumerate(u_idx):
-            st = int(c_starts[hi])
-            seg = signals[:, st : st + 5000]
-            feats[i] = compute_65_waveform_features(seg)
-    return u_idx, feats
 
 
 def build_dev_oos_matrix(dev_df: pd.DataFrame) -> np.ndarray:
@@ -198,43 +177,91 @@ def build_dev_oos_matrix(dev_df: pd.DataFrame) -> np.ndarray:
     return parse_oos_matrix(oos_series)
 
 
-def gpu_topk_cosine(
-    ref_raw: np.ndarray,
-    qry_raw: np.ndarray,
-    k: int = 10,
-    batch_size: int = 2048,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    Z-standardize using reference-set mean/std, L2-normalize, compute exact Top-K
-    cosine similarity rescaled to [0, 1] on GPU.
-    """
-    mu = ref_raw.mean(axis=0, keepdims=True)
-    sd = ref_raw.std(axis=0, keepdims=True)
-    sd = np.where(sd < 1e-8, 1.0, sd)
-    ref_z = ((ref_raw - mu) / sd).astype(np.float32)
-    qry_z = ((qry_raw - mu) / sd).astype(np.float32)
+def load_5fold_seresnet(device: torch.device):
+    models = []
+    for fold in range(5):
+        ckpt = torch.load(SE_DIR / f"fold_{fold}_best.pt", map_location="cpu", weights_only=False)
+        m = SEResNet1D(in_channels=12, num_classes=13)
+        sd = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
+        m.load_state_dict(sd, strict=True)
+        m.eval().to(device)
+        models.append(m)
+    return models
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ref_t = torch.from_numpy(ref_z).to(device)
-    ref_norm = torch.linalg.norm(ref_t, dim=1, keepdim=True).clamp(min=1e-8)
-    ref_t = ref_t / ref_norm
 
-    n_q = qry_z.shape[0]
-    topk_idx = np.zeros((n_q, k), dtype=np.int32)
-    topk_sim = np.zeros((n_q, k), dtype=np.float32)
+@torch.no_grad()
+def extract_h5_penultimate_and_beats(
+    h5_path: Path,
+    h5_indices: np.ndarray,
+    models,
+    device: torch.device,
+    batch_size: int = 256,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Extract (5, N, 1024) float16 penultimate features + (N, 840) float16 median/outlier beats + (N,) dist."""
+    n = len(h5_indices)
+    feats_5f = np.zeros((5, n, 1024), dtype=np.float16)
+    med_all = np.zeros((n, 840), dtype=np.float16)
+    out_all = np.zeros((n, 840), dtype=np.float16)
+    dist_all = np.zeros(n, dtype=np.float32)
 
-    with torch.no_grad():
-        for s in range(0, n_q, batch_size):
-            e = min(s + batch_size, n_q)
-            q_t = torch.from_numpy(qry_z[s:e]).to(device)
-            q_norm = torch.linalg.norm(q_t, dim=1, keepdim=True).clamp(min=1e-8)
-            q_t = q_t / q_norm
-            sims = torch.matmul(q_t, ref_t.T)  # (B, N_ref)
-            vals, inds = torch.topk(sims, k=k, dim=1, largest=True, sorted=True)
-            topk_sim[s:e] = ((vals.cpu().numpy() + 1.0) * 0.5).clip(0.0, 1.0)
-            topk_idx[s:e] = inds.cpu().numpy().astype(np.int32)
+    with h5py.File(h5_path, "r") as hf:
+        starts = hf["center10s_starts"][:]
+        sigs = hf["signals"]
+        for s in range(0, n, batch_size):
+            e = min(s + batch_size, n)
+            b_idx = h5_indices[s:e]
+            bx = np.empty((e - s, 12, 5000), dtype=np.float32)
+            for j, ii in enumerate(b_idx):
+                st = int(starts[int(ii)])
+                bx[j] = sigs[:, st : st + 5000]
+            tx = torch.from_numpy(bx).to(device, non_blocking=True)
+            if device.type == "cuda":
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    for fi, m in enumerate(models):
+                        f = m.forward_features(tx)
+                        feats_5f[fi, s:e] = f.float().cpu().numpy().astype(np.float16)
+            else:
+                for fi, m in enumerate(models):
+                    f = m.forward_features(tx)
+                    feats_5f[fi, s:e] = f.float().cpu().numpy().astype(np.float16)
+            med_b, out_b, dist_b = extract_beat_morphology_batch(bx)
+            med_all[s:e] = med_b.astype(np.float16)
+            out_all[s:e] = out_b.astype(np.float16)
+            dist_all[s:e] = dist_b
+    return feats_5f, med_all, out_all, dist_all
 
-    return topk_idx, topk_sim
+
+def extract_dev_all_raw_features(
+    dev_df: pd.DataFrame,
+    models,
+    device: torch.device,
+    batch_size: int = 256,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Extract raw penultimate + beat features for all 65,075 Dev records with 100% coverage assertion."""
+    n_dev = len(dev_df)
+    feats_5f = np.zeros((5, n_dev, 1024), dtype=np.float16)
+    med_all = np.zeros((n_dev, 840), dtype=np.float16)
+    out_all = np.zeros((n_dev, 840), dtype=np.float16)
+    dist_all = np.zeros(n_dev, dtype=np.float32)
+    covered = 0
+
+    for cohort_name, h5_path in COHORT_H5_MAP.items():
+        pos = np.where(dev_df["cohort"].values == cohort_name)[0]
+        if len(pos) == 0:
+            continue
+        t1 = time.time()
+        h5_idx = dev_df["h5_index"].values[pos]
+        f5, med, out, dist = extract_h5_penultimate_and_beats(h5_path, h5_idx, models, device, batch_size=batch_size)
+        feats_5f[:, pos, :] = f5
+        med_all[pos] = med
+        out_all[pos] = out
+        dist_all[pos] = dist
+        covered += len(pos)
+        print(f"   Dev {cohort_name}: {len(pos)} records extracted in {time.time() - t1:.1f} s", flush=True)
+
+    if covered != n_dev:
+        raise RuntimeError(f"Dev cohort coverage mismatch: covered={covered} != expected={n_dev}")
+    return feats_5f, med_all, out_all, dist_all
 
 
 def prevalence_aware_random_expectations(
@@ -242,14 +269,7 @@ def prevalence_aware_random_expectations(
     qry_bin_mat: np.ndarray,
     k_list: Tuple[int, ...] = (5, 10),
 ) -> Dict[str, float]:
-    """
-    Exact prevalence-aware random retrieval expectation (without replacement) for:
-      - any-match hit rate in Top-k
-      - mean matching precision@10
-    """
     n_ref = ref_bin_mat.shape[0]
-    # For each query i, count how many reference items share >=1 active bit
-    # Compute via bit-overlap: overlap = (qry @ ref.T) > 0 in chunks
     m_counts = np.zeros(qry_bin_mat.shape[0], dtype=np.int64)
     ref_f = ref_bin_mat.astype(np.float32)
     qry_f = qry_bin_mat.astype(np.float32)
@@ -258,10 +278,8 @@ def prevalence_aware_random_expectations(
         ov = qry_f[s:e] @ ref_f.T
         m_counts[s:e] = (ov > 0).sum(axis=1)
 
-    out: Dict[str, float] = {}
-    out["random_precision_at_10"] = float(np.mean(m_counts / n_ref))
+    out: Dict[str, float] = {"random_precision_at_10": float(np.mean(m_counts / n_ref))}
     for k in k_list:
-        # P(at least 1 hit in k draws without replacement) = 1 - prod_{j=0}^{k-1} (N - M - j)/(N - j)
         p_miss = np.ones(len(m_counts), dtype=np.float64)
         for j in range(k):
             p_miss *= np.maximum(n_ref - m_counts - j, 0) / (n_ref - j)
@@ -274,7 +292,6 @@ def eval_overlap_metrics(
     ref_bin_mat: np.ndarray,
     qry_bin_mat: np.ndarray,
 ) -> Tuple[Dict[str, float], np.ndarray, np.ndarray]:
-    """Return summary dict + per-query top10_hit (bool) and top10_prec (float)."""
     n_q, k = topk_idx.shape
     hits = np.zeros((n_q, k), dtype=np.uint8)
     for j in range(k):
@@ -320,48 +337,110 @@ def exact_mcnemar_and_bootstrap(
     }
 
 
+def save_webui_index_npz(
+    out_npz: Path,
+    dev_df: pd.DataFrame,
+    dev_y13: np.ndarray,
+    dev_oos: np.ndarray,
+    exp_pack: dict,
+) -> None:
+    """Save compact CaseBank v2 int8 index strictly from Dev 65,075 for WebUI deployment."""
+    labels_str = ["|".join([CLASSES_13[i] for i, v in enumerate(row) if v == 1]) for row in dev_y13]
+    oos_str = ["|".join([OOS_TERMS[i] for i, v in enumerate(row) if v == 1]) for row in dev_oos]
+    np.savez_compressed(
+        out_npz,
+        schema_version=np.array("casebank_v2_route12"),
+        pen_mu=exp_pack["pen_mu"],
+        pen_w=exp_pack["pen_w"],
+        med_mu=exp_pack["med_mu"],
+        med_w=exp_pack["med_w"],
+        beat_u128=exp_pack["beat_u128"],
+        ref_r1_q=exp_pack["ref_r1_q"],
+        ref_r1_s=exp_pack["ref_r1_s"],
+        ref_r_t=exp_pack["ref_r_t"],
+        ref_med128_q=exp_pack["ref_med128_q"],
+        ref_med128_s=exp_pack["ref_med128_s"],
+        ref_out128_q=exp_pack["ref_out128_q"],
+        ref_out128_s=exp_pack["ref_out128_s"],
+        y13=dev_y13,
+        oos_mat=dev_oos,
+        record_ids=dev_df["record_id"].astype(str).to_numpy(),
+        cohorts=dev_df["cohort"].astype(str).to_numpy(),
+        h5_indices=dev_df["h5_index"].to_numpy(dtype=np.int32),
+        ages=dev_df["age_years"].fillna(-1).to_numpy(dtype=np.float32),
+        genders=dev_df["gender"].fillna("U").astype(str).to_numpy(),
+        labels_str=np.array(labels_str, dtype=object),
+        oos_str=np.array(oos_str, dtype=object),
+        classes=np.array(CLASSES_13, dtype=object),
+        oos_terms=np.array(OOS_TERMS, dtype=object),
+    )
+    print(f"Saved WebUI CaseBank v2 index: {out_npz} ({out_npz.stat().st_size / 1e6:.2f} MB)", flush=True)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--also-save-webui-index", action="store_true", help="Also write runs/casebank_retrieval/casebank_13class_index.npz")
+    args = parser.parse_args()
+
     t0 = time.time()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    print("1. Loading frozen Dev 65,075 & SPH All-Comers QC-pass metadata and probabilities...")
+    print("1. Loading frozen Dev 65,075 & SPH All-Comers QC-pass metadata and probabilities...", flush=True)
     dev_df = pd.read_csv(DEV_SPLITS_CSV, low_memory=False)
-    dev_probs = np.load(SE_DIR / "oof_probs_p2_65075x13.npy").astype(np.float32)
     p2_audit = json.loads((SE_DIR / "frozen_protocol2_thresholds_and_audit.json").read_text(encoding="utf-8"))
     thr_f1 = np.array([p2_audit["thresholds_protocol2"][c]["thr_f1"] for c in CLASSES_13], dtype=np.float32)
-    thr_spec95 = np.array([p2_audit["thresholds_protocol2"][c]["thr_spec95"] for c in CLASSES_13], dtype=np.float32)
 
     sph_all = pd.read_csv(SPH_ALLCOMERS_CSV, low_memory=False)
     sph_qc = sph_all[sph_all["qc_pass"] == 1].reset_index(drop=True)
     sph_union_probs = np.load(SPH_RUN_DIR / "sph_union_se_p2.npy").astype(np.float32)
-
-    print("2. Extracting 65-dim waveform features from cached 0.05-150 Hz mV HDF5s...")
-    dev_w = extract_dev_waveform_features(dev_df)
-    sph_u_idx, sph_w = extract_sph_waveform_features(sph_qc["tar_member"].values)
+    with h5py.File(SPH_H5, "r") as hf:
+        u_members = [m.decode("utf-8") if isinstance(m, bytes) else str(m) for m in hf["tar_members"][:]]
+    m2u = {m: i for i, m in enumerate(u_members)}
+    sph_u_idx = np.array([m2u[str(m)] for m in sph_qc["tar_member"].values], dtype=np.int64)
     sph_probs = sph_union_probs[sph_u_idx]
 
-    # Build 91-dim V3-style pure retrieval vectors: [13 probs, 13 margins, 65 waveform features]
-    dev_vec = np.concatenate([dev_probs, dev_probs - thr_f1[None, :], dev_w], axis=1)
-    sph_vec = np.concatenate([sph_probs, sph_probs - thr_f1[None, :], sph_w], axis=1)
+    print("2. Loading 5-fold SE-ResNet1D and extracting penultimate + 100 Hz beat morphology features...", flush=True)
+    models = load_5fold_seresnet(device)
+    dev_f5, dev_med, dev_out, dev_dist = extract_dev_all_raw_features(dev_df, models, device, batch_size=256)
+    t1 = time.time()
+    sph_f5, sph_med, sph_out, sph_dist = extract_h5_penultimate_and_beats(SPH_H5, sph_u_idx, models, device, batch_size=256)
+    print(f"   SPH: {len(sph_u_idx)} records extracted in {time.time() - t1:.1f} s", flush=True)
 
-    print("3. Harmonizing 13-class and auditable OOS term matrices...")
+    print("3. Harmonizing 13-class and 11-term auditable OOS matrices...", flush=True)
     dev_y13 = dev_df[[f"label_{c}" for c in CLASSES_13]].to_numpy(dtype=np.uint8)
     sph_y13 = sph_qc[[f"label_{c}" for c in CLASSES_13]].fillna(0).to_numpy(dtype=np.uint8)
     dev_oos = build_dev_oos_matrix(dev_df)
     sph_oos = parse_oos_matrix(sph_qc["oos_codes"])
 
     dev_has_oos = dev_oos.sum(axis=1) > 0
-    ctrl_mask = ~dev_has_oos
-    ctrl_indices = np.where(ctrl_mask)[0]
+    ctrl_indices = np.where(~dev_has_oos)[0]
     n_exp = len(dev_df)
     n_ctrl = len(ctrl_indices)
-    print(f"   Expanded Experimental CaseBank: N = {n_exp} (with auditable OOS terms: {int(dev_has_oos.sum())})")
-    print(f"   13-Class-Restricted Control CaseBank: N = {n_ctrl} (pure 13-class without auditable OOS)")
+    print(f"   Expanded CaseBank: N = {n_exp} (with auditable OOS: {int(dev_has_oos.sum())})", flush=True)
+    print(f"   13-Class-Only Control CaseBank: N = {n_ctrl}", flush=True)
 
-    # Run exact GPU Top-10 retrieval for both arms
-    print("4. Running exact Top-10 pure-vector cosine retrieval on GPU...")
-    exp_idx, exp_sim = gpu_topk_cosine(dev_vec, sph_vec, k=10)
-    ctrl_local_idx, ctrl_sim = gpu_topk_cosine(dev_vec[ctrl_indices], sph_vec, k=10)
+    print("4. Fitting Expanded (n=65,075) & Control (n=49,999) CaseBank v2 indices strictly on derivation pools...", flush=True)
+    exp_pack = fit_casebank_index_from_raw(dev_f5, dev_med, dev_out, pca_reg=1e-3, csls_k=CSLS_K)
+    ctrl_pack = fit_casebank_index_from_raw(
+        dev_f5[:, ctrl_indices, :], dev_med[ctrl_indices], dev_out[ctrl_indices], pca_reg=1e-3, csls_k=CSLS_K
+    )
+
+    if args.also_save_webui_index:
+        save_webui_index_npz(OUT_DIR / "casebank_13class_index.npz", dev_df, dev_y13, dev_oos, exp_pack)
+
+    print("5. Running exact Route 1+2 Fusion retrieval (CSLS Top-200 + adaptive outlier-beat MaxSim)...", flush=True)
+    sph_exp_r1, sph_exp_out128 = transform_queries_batch(sph_f5, sph_med, sph_out, exp_pack)
+    exp_idx, exp_sim = search_route12_batch_gpu(
+        exp_pack["ref_r1_dq"], exp_pack["ref_r_t"], exp_pack["ref_med128_dq"], exp_pack["ref_out128_dq"],
+        sph_exp_r1, sph_exp_out128, sph_dist, top_k=10, coarse_k=COARSE_TOPK,
+    )
+
+    sph_ctrl_r1, sph_ctrl_out128 = transform_queries_batch(sph_f5, sph_med, sph_out, ctrl_pack)
+    ctrl_local_idx, ctrl_sim = search_route12_batch_gpu(
+        ctrl_pack["ref_r1_dq"], ctrl_pack["ref_r_t"], ctrl_pack["ref_med128_dq"], ctrl_pack["ref_out128_dq"],
+        sph_ctrl_r1, sph_ctrl_out128, sph_dist, top_k=10, coarse_k=COARSE_TOPK,
+    )
     ctrl_idx = ctrl_indices[ctrl_local_idx]
 
     overall_similarity = {
@@ -381,13 +460,12 @@ def main() -> None:
     }
 
     # =========================================================================
-    # ENDPOINT 1: Target 13-Class False-Negative (Missed-Diagnosis) Rescue Audit
+    # ENDPOINT 1: Target 13-Class False-Negative (Missed-Diagnosis) Recall Audit
     # =========================================================================
-    print("5. Evaluating Target 13-Class False-Negative (Missed-Diagnosis) Rescue...")
+    print("6. Evaluating Stage 1 False-Negative (Missed-Diagnosis) Recall...", flush=True)
     is_primary_13 = sph_qc["all_comers_stratum"].isin(["primary_13class_pure", "primary_13class_comorbid"]).values
     fn_rescue_report: Dict[str, Dict] = {}
 
-    # Aggregate across all 12 abnormal classes (instance-level FN events at frozen F1 threshold)
     total_fn_instances = 0
     total_fn_top5_rescued = 0
     total_fn_top10_rescued = 0
@@ -404,7 +482,6 @@ def main() -> None:
         n_pos = int(pos_q.sum())
         n_fn = int(len(fn_rows))
         ref_pos_count = int(dev_y13[:, c_i].sum())
-        # Random Top-10 hit prob for single class c_i
         p_miss_10 = 1.0
         for j in range(10):
             p_miss_10 *= max(n_exp - ref_pos_count - j, 0) / (n_exp - j)
@@ -412,9 +489,9 @@ def main() -> None:
         rand_prec10 = ref_pos_count / n_exp
 
         if n_fn > 0:
-            nbr_has_c = dev_y13[exp_idx[fn_rows], c_i]  # (n_fn, 10)
-            t5 = (nbr_has_c[:, :5].sum(axis=1) > 0)
-            t10 = (nbr_has_c[:, :10].sum(axis=1) > 0)
+            nbr_has_c = dev_y13[exp_idx[fn_rows], c_i]
+            t5 = nbr_has_c[:, :5].sum(axis=1) > 0
+            t10 = nbr_has_c[:, :10].sum(axis=1) > 0
             p10 = nbr_has_c[:, :10].mean(axis=1)
 
             total_fn_instances += n_fn
@@ -426,6 +503,7 @@ def main() -> None:
             fn_rescue_report[cname] = {
                 "n_pos_sph": n_pos,
                 "n_missed_at_f1_thr": n_fn,
+                "n_recalled_top10": int(t10.sum()),
                 "classifier_sens_at_f1_thr": round((n_pos - n_fn) / max(n_pos, 1), 4),
                 "casebank_top5_rescue_rate": round(float(t5.mean()), 4),
                 "casebank_top10_rescue_rate": round(float(t10.mean()), 4),
@@ -439,6 +517,7 @@ def main() -> None:
             fn_rescue_report[cname] = {
                 "n_pos_sph": n_pos,
                 "n_missed_at_f1_thr": 0,
+                "n_recalled_top10": 0,
                 "classifier_sens_at_f1_thr": 1.0,
                 "casebank_top5_rescue_rate": None,
                 "casebank_top10_rescue_rate": None,
@@ -449,22 +528,9 @@ def main() -> None:
                 "combined_sens_if_top10_reviewed": 1.0,
             }
 
-    # Special clinical subtype FN rescue: IRBBB (AHA 105) missed by RBBB classifier
-    raw_diag = sph_qc["diagnosis_raw"].fillna("").astype(str)
-    is_irbbb = is_primary_13 & (sph_y13[:, CLASSES_13.index("RBBB")] == 1) & raw_diag.str.contains(r"(?:^|;|,|\s)105(?:$|;|,|\s|\+)", regex=True) & (~raw_diag.str.contains(r"(?:^|;|,|\s)106(?:$|;|,|\s|\+)", regex=True))
-    irbbb_fn = np.where(is_irbbb & (sph_probs[:, CLASSES_13.index("RBBB")] < thr_f1[CLASSES_13.index("RBBB")]))[0]
-    irbbb_nbr = dev_y13[exp_idx[irbbb_fn], CLASSES_13.index("RBBB")]
-    irbbb_rescue = {
-        "n_irbbb_total": int(is_irbbb.sum()),
-        "n_irbbb_missed_at_f1_thr": int(len(irbbb_fn)),
-        "top5_rescue_rate": round(float((irbbb_nbr[:, :5].sum(axis=1) > 0).mean()), 4),
-        "top10_rescue_rate": round(float((irbbb_nbr[:, :10].sum(axis=1) > 0).mean()), 4),
-        "precision_at_10": round(float(irbbb_nbr[:, :10].mean()), 4),
-        "random_top10_expectation": fn_rescue_report["RBBB"]["random_top10_expectation"],
-    }
-
     fn_rescue_overall = {
         "total_abnormal_fn_instances_at_f1_thr": total_fn_instances,
+        "total_recalled_top10": total_fn_top10_rescued,
         "top5_rescue_rate": round(total_fn_top5_rescued / max(total_fn_instances, 1), 4),
         "top10_rescue_rate": round(total_fn_top10_rescued / max(total_fn_instances, 1), 4),
         "mean_precision_at_10": round(total_fn_prec10_sum / max(total_fn_instances, 1), 4),
@@ -472,25 +538,36 @@ def main() -> None:
         "rescue_excess_over_random_pp": round(
             (total_fn_top10_rescued / max(total_fn_instances, 1) - total_fn_rand_top10_sum / max(total_fn_instances, 1)) * 100.0, 2
         ),
-        "irbbb_missed_rescue": irbbb_rescue,
         "per_class": fn_rescue_report,
     }
 
     # =========================================================================
-    # ENDPOINT 2: Out-of-Scope (OOS) Term Retrieval (Expanded vs Control + Equal-Size)
+    # ENDPOINT 2: Out-of-Scope (OOS) Term Retrieval & 50x Equal-Size Subsampling
     # =========================================================================
-    print("6. Evaluating Out-of-Scope (OOS) Retrieval (Expanded vs Control + Equal-Size Subsampling)...")
+    print("7. Evaluating Out-of-Scope (OOS) 11-Term Retrieval & 50x Equal-Size Subsampling...", flush=True)
     oos_only_mask = (~is_primary_13) & (sph_oos.sum(axis=1) > 0)
     oos_only_rows = np.where(oos_only_mask)[0]
-    all_oos_rows = np.where(sph_oos.sum(axis=1) > 0)[0]
 
-    exp_oos_only, exp_oos_hit10, exp_oos_p10 = eval_overlap_metrics(exp_idx[oos_only_rows], dev_oos, sph_oos[oos_only_rows])
-    ctrl_oos_only, ctrl_oos_hit10, ctrl_oos_p10 = eval_overlap_metrics(ctrl_idx[oos_only_rows], dev_oos, sph_oos[oos_only_rows])
+    exp_oos_only, exp_oos_hit10, _ = eval_overlap_metrics(exp_idx[oos_only_rows], dev_oos, sph_oos[oos_only_rows])
+    ctrl_oos_only, ctrl_oos_hit10, _ = eval_overlap_metrics(ctrl_idx[oos_only_rows], dev_oos, sph_oos[oos_only_rows])
     rand_oos_exp = prevalence_aware_random_expectations(dev_oos, sph_oos[oos_only_rows])
     rand_oos_ctrl = prevalence_aware_random_expectations(dev_oos[ctrl_indices], sph_oos[oos_only_rows])
     paired_oos_only = exact_mcnemar_and_bootstrap(exp_oos_hit10, ctrl_oos_hit10)
 
-    # All-auditable combined (13-class + OOS terms) across all QC-pass queries with >=1 term
+    # Per-OOS-term breakdown on pure OOS queries
+    per_oos_term = {}
+    for ti, tname in enumerate(OOS_TERMS):
+        t_rows = oos_only_rows[sph_oos[oos_only_rows, ti] == 1]
+        if len(t_rows) == 0:
+            continue
+        nbr_has_t = dev_oos[exp_idx[t_rows], ti]
+        per_oos_term[tname] = {
+            "n_queries": int(len(t_rows)),
+            "top5_hit": round(float((nbr_has_t[:, :5].sum(axis=1) > 0).mean()), 4),
+            "top10_hit": round(float((nbr_has_t[:, :10].sum(axis=1) > 0).mean()), 4),
+            "precision_at_10": round(float(nbr_has_t[:, :10].mean()), 4),
+        }
+
     dev_comb = np.concatenate([dev_y13, dev_oos], axis=1)
     sph_comb = np.concatenate([sph_y13, sph_oos], axis=1)
     all_aud_rows = np.where(sph_comb.sum(axis=1) > 0)[0]
@@ -499,47 +576,63 @@ def main() -> None:
     paired_all_aud = exact_mcnemar_and_bootstrap(exp_aud_hit10, ctrl_aud_hit10)
 
     # =========================================================================
-    # ENDPOINT 3: Same-Target-13-Class Retrieval Stability & Equal-Size Subsampling
+    # ENDPOINT 3: Same-Target-13-Class Retrieval Stability
     # =========================================================================
-    print("7. Evaluating Same-Target-13-Class Retrieval & 50x Equal-Size Subsampling...")
+    print("8. Evaluating Same-Target-13-Class Retrieval & 50x Equal-Size Route 1+2 Subsampling...", flush=True)
     p13_rows = np.where(is_primary_13)[0]
-    exp_t13, exp_t13_hit10, exp_t13_p10 = eval_overlap_metrics(exp_idx[p13_rows], dev_y13, sph_y13[p13_rows])
-    ctrl_t13, ctrl_t13_hit10, ctrl_t13_p10 = eval_overlap_metrics(ctrl_idx[p13_rows], dev_y13, sph_y13[p13_rows])
+    exp_t13, exp_t13_hit10, _ = eval_overlap_metrics(exp_idx[p13_rows], dev_y13, sph_y13[p13_rows])
+    ctrl_t13, ctrl_t13_hit10, _ = eval_overlap_metrics(ctrl_idx[p13_rows], dev_y13, sph_y13[p13_rows])
     rand_t13_exp = prevalence_aware_random_expectations(dev_y13, sph_y13[p13_rows])
     rand_t13_ctrl = prevalence_aware_random_expectations(dev_y13[ctrl_indices], sph_y13[p13_rows])
     paired_t13 = exact_mcnemar_and_bootstrap(exp_t13_hit10, ctrl_t13_hit10)
 
-    # Equal-size subsampling: 50 random subsamples of size n_ctrl from Expanded pool (65,075)
-    # Use unified Expanded Z-normalization for fast, fair equal-size comparison
+    # 50x Equal-Size Subsampling (N = n_ctrl drawn without replacement from Expanded 65,075)
+    # Runs exact Route 1+2 Fusion (CSLS Top-200 + adaptive outlier-beat MaxSim) on GPU!
     rng = np.random.default_rng(2026)
-    mu_e = dev_vec.mean(axis=0, keepdims=True)
-    sd_e = np.where(dev_vec.std(axis=0, keepdims=True) < 1e-8, 1.0, dev_vec.std(axis=0, keepdims=True))
-    ref_e_z = ((dev_vec - mu_e) / sd_e).astype(np.float32)
-    qry_oos_z = ((sph_vec[oos_only_rows] - mu_e) / sd_e).astype(np.float32)
-    qry_p13_z = ((sph_vec[p13_rows] - mu_e) / sd_e).astype(np.float32)
+    ref_r1_t = torch.from_numpy(exp_pack["ref_r1_dq"]).to(device)
+    ref_rt_t = torch.from_numpy(exp_pack["ref_r_t"]).to(device)
+    ref_med_t = torch.from_numpy(exp_pack["ref_med128_dq"]).to(device)
+    ref_out_t = torch.from_numpy(exp_pack["ref_out128_dq"]).to(device)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ref_e_t = torch.from_numpy(ref_e_z).to(device)
-    ref_e_t = ref_e_t / torch.linalg.norm(ref_e_t, dim=1, keepdim=True).clamp(min=1e-8)
-    qo_t = torch.from_numpy(qry_oos_z).to(device)
-    qo_t = qo_t / torch.linalg.norm(qo_t, dim=1, keepdim=True).clamp(min=1e-8)
+    qo_r1_t = torch.from_numpy(sph_exp_r1[oos_only_rows]).to(device)
+    qo_out_t = torch.from_numpy(sph_exp_out128[oos_only_rows]).to(device)
+    qo_w2_t = torch.from_numpy(
+        np.minimum(W2_MAX, W2_BASE + W2_SLOPE * sph_dist[oos_only_rows]).astype(np.float32)
+    ).to(device)[:, None]  # (Nq, 1)
 
     eq_oos_hits, eq_oos_precs = [], []
     n_sub = 50
     with torch.no_grad():
-        # Precompute full similarity matrix for OOS-only queries (3,200 x 65,075 -> ~800 MB float32, fits easily on 16GB GPU!)
-        full_sim_oos = torch.matmul(qo_t, ref_e_t.T)
+        full_csls_oos = 2.0 * (qo_r1_t @ ref_r1_t.T) - ref_rt_t[None, :]  # (3257, 65075)
         for _ in range(n_sub):
             sub_idx_np = rng.choice(n_exp, size=n_ctrl, replace=False)
             sub_idx_t = torch.from_numpy(sub_idx_np).to(device)
-            sub_sims = full_sim_oos[:, sub_idx_t]
-            _, top_local = torch.topk(sub_sims, k=10, dim=1, largest=True, sorted=False)
-            top_global = sub_idx_np[top_local.cpu().numpy()]
-            m_dict, _, _ = eval_overlap_metrics(top_global, dev_oos, sph_oos[oos_only_rows])
+            sub_csls = full_csls_oos[:, sub_idx_t]
+            s1_vals, cand_local = torch.topk(sub_csls, k=COARSE_TOPK, dim=1, largest=True, sorted=False)
+            cand_global = sub_idx_t[cand_local]  # (Nq, 200)
+
+            s1_min = s1_vals.min(dim=1, keepdim=True).values
+            s1_max = s1_vals.max(dim=1, keepdim=True).values
+            s1_n = (s1_vals - s1_min) / (s1_max - s1_min + 1e-8)
+
+            g_out = ref_out_t[cand_global]  # (Nq, 200, 128)
+            g_med = ref_med_t[cand_global]
+            sim_oo = torch.einsum("nkd,nd->nk", g_out, qo_out_t)
+            sim_om = torch.einsum("nkd,nd->nk", g_med, qo_out_t)
+            s2 = torch.maximum(sim_oo, OUTLIER_MED_DISCOUNT * sim_om)
+            s2_min = s2.min(dim=1, keepdim=True).values
+            s2_max = s2.max(dim=1, keepdim=True).values
+            s2_n = (s2 - s2_min) / (s2_max - s2_min + 1e-8)
+
+            sf = (1.0 - qo_w2_t) * s1_n + qo_w2_t * s2_n
+            _, top10_pos = torch.topk(sf, k=10, dim=1, largest=True, sorted=False)
+            top10_global = torch.gather(cand_global, 1, top10_pos).cpu().numpy()
+            m_dict, _, _ = eval_overlap_metrics(top10_global, dev_oos, sph_oos[oos_only_rows])
             eq_oos_hits.append(m_dict["top10_hit"])
             eq_oos_precs.append(m_dict["precision_at_10"])
-        del full_sim_oos
-        torch.cuda.empty_cache()
+        del full_csls_oos
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
     equal_size_summary = {
         "n_subsamples": n_sub,
@@ -552,14 +645,73 @@ def main() -> None:
         "oos_only_precision10_max": round(float(np.max(eq_oos_precs)), 4),
     }
 
+    # =========================================================================
+    # ENDPOINT 4: Single-Query End-to-End CPU Stage 2 Latency (100 SPH ECGs)
+    # =========================================================================
+    print("9. Benchmarking single-query end-to-end CPU Stage 2 retrieval latency (100 SPH ECGs)...", flush=True)
+    lat_ms = []
+    with h5py.File(SPH_H5, "r") as hf:
+        starts = hf["center10s_starts"][:]
+        sigs = hf["signals"]
+        bench_pos = np.linspace(0, len(sph_u_idx) - 1, 100, dtype=int)
+        # Warmup 3 queries
+        for bi in bench_pos[:3]:
+            st = int(starts[int(sph_u_idx[bi])])
+            seg = sigs[:, st : st + 5000].astype(np.float32)
+            q_r1, q_o128, q_d = transform_query_from_index(
+                sph_f5[:, bi, :], seg, exp_pack["pen_mu"], exp_pack["pen_w"],
+                exp_pack["med_mu"], exp_pack["med_w"], exp_pack["beat_u128"],
+            )
+            _ = search_route12_single_cpu(
+                exp_pack["ref_r1_dq"], exp_pack["ref_r_t"], exp_pack["ref_med128_dq"],
+                exp_pack["ref_out128_dq"], q_r1, q_o128, q_d, top_k=10,
+            )
+        for bi in bench_pos:
+            st = int(starts[int(sph_u_idx[bi])])
+            seg = sigs[:, st : st + 5000].astype(np.float32)
+            f5_i = sph_f5[:, bi, :].astype(np.float32)
+            t_q = time.perf_counter()
+            q_r1, q_o128, q_d = transform_query_from_index(
+                f5_i, seg, exp_pack["pen_mu"], exp_pack["pen_w"],
+                exp_pack["med_mu"], exp_pack["med_w"], exp_pack["beat_u128"],
+            )
+            _ = search_route12_single_cpu(
+                exp_pack["ref_r1_dq"], exp_pack["ref_r_t"], exp_pack["ref_med128_dq"],
+                exp_pack["ref_out128_dq"], q_r1, q_o128, q_d, top_k=10,
+            )
+            lat_ms.append((time.perf_counter() - t_q) * 1000.0)
+
+    cpu_latency = {
+        "n_queries": len(lat_ms),
+        "median_ms": round(float(np.median(lat_ms)), 2),
+        "iqr25_ms": round(float(np.percentile(lat_ms, 25)), 2),
+        "iqr75_ms": round(float(np.percentile(lat_ms, 75)), 2),
+        "mean_ms": round(float(np.mean(lat_ms)), 2),
+    }
+
     report = {
-        "analysis_status": "Post-unblinding exploratory case-based retrieval audit (frozen SE-ResNet1D P2 probabilities + 65-dim waveform features; zero SPH records indexed)",
+        "analysis_status": (
+            "Exploratory Stage 2 CaseBank v2 (Route 1+2 Fusion) retrieval audit: "
+            "5-fold SE-ResNet1D penultimate PCA-64 whitened embeddings (320-dim) + "
+            "100 Hz 12-lead median-beat PCA-128 whitened morphology (128-dim) + "
+            "CSLS (k=10) coarse retrieval (Top-200) + adaptive orthogonal SVD-128 "
+            "outlier-beat MaxSim refinement; all projections/statistics strictly fitted "
+            "on derivation set (zero SPH records indexed)."
+        ),
+        "retrieval_method": "CaseBank_v2_Route12_Fusion_int8_SVD128",
         "reference_sets": {
             "expanded_experimental_n": int(n_exp),
             "expanded_with_auditable_oos_n": int(dev_has_oos.sum()),
             "control_pure_13class_n": int(n_ctrl),
-            "vector_dim": 91,
+            "coarse_vector_dim": 448,
+            "penultimate_dim": 320,
+            "median_beat_whitened_dim": 128,
+            "local_beat_svd_dim": 128,
+            "beat_svd_explained_energy_expanded": round(exp_pack["beat_svd_explained_energy"], 4),
+            "csls_k": CSLS_K,
+            "coarse_candidates": COARSE_TOPK,
         },
+        "cpu_stage2_latency_ms": cpu_latency,
         "overall_similarity": overall_similarity,
         "endpoint1_target_13class_fn_rescue": fn_rescue_overall,
         "endpoint2_oos_retrieval": {
@@ -570,6 +722,7 @@ def main() -> None:
             "random_control": rand_oos_ctrl,
             "paired_exp_vs_ctrl": paired_oos_only,
             "equal_size_subsampling_50x": equal_size_summary,
+            "per_oos_term_expanded": per_oos_term,
             "all_auditable_queries": {
                 "expanded": exp_all_aud,
                 "control": ctrl_all_aud,
@@ -588,8 +741,12 @@ def main() -> None:
 
     out_json = OUT_DIR / "casebank_13class_sph_audit.json"
     out_json.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\nSaved: {out_json} (elapsed {report['elapsed_s']} s)")
-    print(json.dumps(report, indent=2, ensure_ascii=False)[:4000])
+    print(f"\nSaved: {out_json} (elapsed {report['elapsed_s']} s)", flush=True)
+    print(f"CPU Stage 2 end-to-end latency: median={cpu_latency['median_ms']} ms (IQR {cpu_latency['iqr25_ms']}-{cpu_latency['iqr75_ms']} ms)", flush=True)
+    print(f"Primary13 Top10: Exp={exp_t13['top10_hit']*100:.2f}% (P@10={exp_t13['precision_at_10']*100:.2f}%) vs Ctrl={ctrl_t13['top10_hit']*100:.2f}% (P@10={ctrl_t13['precision_at_10']*100:.2f}%)", flush=True)
+    print(f"PureOOS Top10: Exp={exp_oos_only['top10_hit']*100:.2f}% (P@10={exp_oos_only['precision_at_10']*100:.2f}%) vs Ctrl={ctrl_oos_only['top10_hit']*100:.2f}% | 50x EqSize={equal_size_summary['oos_only_top10_hit_mean']*100:.2f}% [{equal_size_summary['oos_only_top10_hit_min']*100:.2f}-{equal_size_summary['oos_only_top10_hit_max']*100:.2f}%]", flush=True)
+    print(f"AllAud Top10: Exp={exp_all_aud['top10_hit']*100:.2f}% vs Ctrl={ctrl_all_aud['top10_hit']*100:.2f}%", flush=True)
+    print(f"FN Overall Top10 Recall: {fn_rescue_overall['top10_rescue_rate']*100:.2f}% ({total_fn_top10_rescued}/{total_fn_instances}), Top5={fn_rescue_overall['top5_rescue_rate']*100:.2f}%, P@10={fn_rescue_overall['mean_precision_at_10']*100:.2f}%", flush=True)
 
 
 if __name__ == "__main__":

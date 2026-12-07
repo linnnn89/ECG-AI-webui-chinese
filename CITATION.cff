@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite the archived software release DOI and the associated manuscript."
-title: "CardioHybrid 13: A Hierarchical Hybrid 13-Class Multi-Label 12-Lead ECG Interpretation Framework & Bilingual Clinical WebUI (v2.0)"
+title: "CardioHybrid 13: A Hierarchical Hybrid 13-Class Multi-Label 12-Lead ECG Interpretation Framework & Bilingual Clinical WebUI (v2.1)"
 authors:
   - family-names: "Lin"
     given-names: "Nan"
     orcid: "https://orcid.org/0009-0007-4831-4585"
     affiliation: "Department of Cardiology, Xiamen Susong Hospital, Xiamen, Fujian Province, China"
-version: "2.0.0"
-date-released: "2026-12-06"
+version: "2.1.0"
+date-released: "2026-12-07"
 url: "https://github.com/linnnn89/ECG-AI-webui-chinese"
 doi: "10.5281/zenodo.20619230"
 license: "GPL-3.0-or-later"
@@ -20,4 +20,4 @@ keywords:
   - case-based retrieval
   - FastAPI
   - PyTorch
-abstract: "Open-source software for CardioHybrid 13 (v2.0), a hierarchical hybrid 13-class multi-label 12-lead ECG interpretation framework combining sample-level masked multi-center training, calibration-first physical-voltage preprocessing, mechanism-specific multi-window aggregation, a standalone deterministic ventricular-rate/RR-interval post-processing module, CaseBank nearest-neighbor retrieval with visual ECG comparison, and a bilingual clinical WebUI."
+abstract: "Open-source software for CardioHybrid 13 (v2.1), a hierarchical hybrid 13-class multi-label 12-lead ECG interpretation framework combining sample-level masked multi-center training, calibration-first physical-voltage preprocessing, mechanism-specific multi-window aggregation with transient anomaly auto-capture, a standalone deterministic ventricular-rate/RR-interval post-processing module, multi-granularity hubness-corrected CaseBank v2 retrieval with matched-scale visual ECG comparison, and a bilingual clinical WebUI."

@@ -7,7 +7,8 @@ Frozen 13-Class Hierarchical Hybrid ECG Inference Engine:
   3. 5-fold SE-ResNet1D ensemble + per-class 2-parameter Platt recalibration + Protocol 2
      mechanism-specific multi-window aggregation (max: 2AVB/PVC/PAC, mean: 9 sustained, min: NORM)
   4. Standalone deterministic ventricular-rate / RR-interval post-processing (wfdb XQRS)
-  5. 13-class CaseBank pure-vector Top-K similarity retrieval & sub-threshold rescue alerts
+  5. Stage 2 CaseBank v2 multi-granularity hubness-corrected retrieval (5-fold penultimate
+     PCA-64 + 100 Hz median-beat PCA-128 + CSLS Top-200 + adaptive outlier-beat SVD-128 MaxSim)
 """
 
 from __future__ import annotations
@@ -40,6 +41,11 @@ from .config import (
 if os.path.join(ROOT, "code") not in sys.path:
     sys.path.insert(0, os.path.join(ROOT, "code"))
 
+from ecg13.casebank_v2 import (
+    dequantize_int8,
+    search_route12_single_cpu,
+    transform_query_from_index,
+)
 from ecg13.hr_rr_rule_module import measure_hr_rr_12lead
 from ecg13.models import SEResNet1D
 
@@ -223,7 +229,11 @@ def compute_65_waveform_features(sig_12x5000: np.ndarray) -> np.ndarray:
 
 class HybridECG13Engine:
     def __init__(self) -> None:
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        forced_dev = os.environ.get("ECG_DEVICE", "").strip().lower()
+        if forced_dev in ("cpu", "cuda"):
+            self.device = torch.device(forced_dev if (forced_dev == "cpu" or torch.cuda.is_available()) else "cpu")
+        else:
+            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.models: List[SEResNet1D] = []
         self.platt_a = np.ones(13, dtype=np.float64)
         self.platt_b = np.zeros(13, dtype=np.float64)
@@ -265,11 +275,9 @@ class HybridECG13Engine:
         if not os.path.exists(CASEBANK_INDEX_NPZ):
             return
         d = np.load(CASEBANK_INDEX_NPZ, allow_pickle=True)
-        self.cb_data = {
-            "vec_unit": d["vec_unit"].astype(np.float32),
-            "mu": d["mu"].astype(np.float32),
-            "sd": d["sd"].astype(np.float32),
-            "thr_f1": d["thr_f1"].astype(np.float32),
+        schema = str(d["schema_version"].item()) if "schema_version" in d else "legacy_v1_91d"
+        common = {
+            "schema_version": schema,
             "y13": d["y13"],
             "record_ids": d["record_ids"],
             "cohorts": d["cohorts"],
@@ -279,6 +287,27 @@ class HybridECG13Engine:
             "labels_str": d["labels_str"],
             "oos_str": d["oos_str"],
         }
+        if schema == "casebank_v2_route12":
+            self.cb_data = {
+                **common,
+                "pen_mu": d["pen_mu"].astype(np.float32),
+                "pen_w": d["pen_w"].astype(np.float32),
+                "med_mu": d["med_mu"].astype(np.float32),
+                "med_w": d["med_w"].astype(np.float32),
+                "beat_u128": d["beat_u128"].astype(np.float32),
+                "ref_r1": dequantize_int8(d["ref_r1_q"], d["ref_r1_s"], l2_norm=True),
+                "ref_r_t": d["ref_r_t"].astype(np.float32),
+                "ref_med128": dequantize_int8(d["ref_med128_q"], d["ref_med128_s"], l2_norm=False),
+                "ref_out128": dequantize_int8(d["ref_out128_q"], d["ref_out128_s"], l2_norm=False),
+            }
+        else:
+            self.cb_data = {
+                **common,
+                "vec_unit": d["vec_unit"].astype(np.float32),
+                "mu": d["mu"].astype(np.float32),
+                "sd": d["sd"].astype(np.float32),
+                "thr_f1": d["thr_f1"].astype(np.float32),
+            }
         self.cb_loaded = True
 
     def get_casebank_waveform(self, pool_idx: int) -> Dict:
@@ -349,56 +378,88 @@ class HybridECG13Engine:
                 "gender": str(d["genders"][i]),
             })
 
-    def _infer_windows(self, windows: np.ndarray) -> np.ndarray:
-        """Run 5-fold ensemble on (W, 12, 5000) and return Platt-calibrated probs (W, 13)."""
+    def _infer_windows(self, windows: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Run 5-fold ensemble on (W, 12, 5000) in a single forward pass.
+        Returns:
+          probs:    (W, 13) float32 Platt-calibrated probabilities
+          feats_5f: (W, 5, 1024) float32 penultimate dual-pooling representations
+        """
         x_t = torch.from_numpy(windows).to(self.device)
-        logits_sum = np.zeros((windows.shape[0], 13), dtype=np.float64)
+        n_w = int(windows.shape[0])
+        logits_sum = np.zeros((n_w, 13), dtype=np.float64)
+        feats_5f = np.zeros((n_w, len(self.models), 1024), dtype=np.float32)
         with torch.no_grad():
-            for model in self.models:
+            for fi, model in enumerate(self.models):
                 if self.device.type == "cuda":
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                        out = model(x_t)
+                        feat = model.forward_features(x_t)
+                        out = model.fc(feat)
                 else:
-                    out = model(x_t)
+                    feat = model.forward_features(x_t)
+                    out = model.fc(feat)
+                feats_5f[:, fi, :] = feat.float().cpu().numpy()
                 logits_sum += out.float().cpu().numpy()
         mean_logits = logits_sum / len(self.models)
         cal_logits = mean_logits * self.platt_a[None, :] + self.platt_b[None, :]
-        return expit(cal_logits).astype(np.float32)
+        return expit(cal_logits).astype(np.float32), feats_5f
 
     def _search_casebank(
         self,
         probs: np.ndarray,
         center_sig: np.ndarray,
         triggered_map: Dict[str, bool],
+        feats_5f: Optional[np.ndarray] = None,
         top_k: int = 10,
     ) -> Dict:
         if not self.cb_loaded:
             return {"enabled": False, "neighbors": [], "rescue_alerts": []}
 
-        w65 = compute_65_waveform_features(center_sig)
-        q_raw = np.concatenate([probs, probs - self.cb_data["thr_f1"], w65], axis=0).astype(np.float32)
-        q_z = (q_raw - self.cb_data["mu"]) / self.cb_data["sd"]
-        q_norm = float(np.linalg.norm(q_z))
-        if q_norm < 1e-8:
-            q_unit = np.zeros_like(q_z)
-        else:
-            q_unit = q_z / q_norm
-
-        sims = self.cb_data["vec_unit"] @ q_unit  # (65075,)
-        n_pool = int(len(sims))
+        schema = self.cb_data.get("schema_version", "legacy_v1_91d")
+        n_pool = int(len(self.cb_data["record_ids"]))
         k = max(1, min(int(top_k), 20, n_pool))
-        if k < n_pool:
-            top_idx = np.argpartition(-sims, k - 1)[:k]
-            top_idx = top_idx[np.argsort(-sims[top_idx])]
+
+        if schema == "casebank_v2_route12" and feats_5f is not None:
+            q_r1, q_out128, q_dist = transform_query_from_index(
+                feats_5f,
+                center_sig,
+                self.cb_data["pen_mu"],
+                self.cb_data["pen_w"],
+                self.cb_data["med_mu"],
+                self.cb_data["med_w"],
+                self.cb_data["beat_u128"],
+            )
+            top_idx, top_sim01 = search_route12_single_cpu(
+                self.cb_data["ref_r1"],
+                self.cb_data["ref_r_t"],
+                self.cb_data["ref_med128"],
+                self.cb_data["ref_out128"],
+                q_r1,
+                q_out128,
+                q_dist,
+                top_k=k,
+            )
+            sim_scores = {int(idx): float(s) for idx, s in zip(top_idx, top_sim01)}
         else:
-            top_idx = np.argsort(-sims)
+            w65 = compute_65_waveform_features(center_sig)
+            q_raw = np.concatenate([probs, probs - self.cb_data["thr_f1"], w65], axis=0).astype(np.float32)
+            q_z = (q_raw - self.cb_data["mu"]) / self.cb_data["sd"]
+            q_norm = float(np.linalg.norm(q_z))
+            q_unit = np.zeros_like(q_z) if q_norm < 1e-8 else (q_z / q_norm)
+            sims = self.cb_data["vec_unit"] @ q_unit
+            if k < n_pool:
+                top_idx = np.argpartition(-sims, k - 1)[:k]
+                top_idx = top_idx[np.argsort(-sims[top_idx])]
+            else:
+                top_idx = np.argsort(-sims)
+            sim_scores = {int(idx): float(np.clip((sims[idx] + 1.0) * 0.5, 0.0, 1.0)) for idx in top_idx}
 
         neighbors = []
         abn_counts = np.zeros(13, dtype=np.int32)
         oos_counts: Dict[str, int] = {}
 
         for rank, idx in enumerate(top_idx, start=1):
-            sim_01 = float(np.clip((sims[idx] + 1.0) * 0.5, 0.0, 1.0))
+            sim_01 = sim_scores[int(idx)]
             lbls = [s for s in str(self.cb_data["labels_str"][idx]).split("|") if s]
             oos = [s for s in str(self.cb_data["oos_str"][idx]).split("|") if s]
             abn_counts += self.cb_data["y13"][idx].astype(np.int32)
@@ -450,6 +511,7 @@ class HybridECG13Engine:
 
         return {
             "enabled": True,
+            "schema_version": schema,
             "reference_pool_size": int(len(self.cb_data["record_ids"])),
             "top_k": k,
             "mean_top_similarity": round(float(np.mean([n["similarity"] for n in neighbors])), 4),
@@ -664,7 +726,7 @@ class HybridECG13Engine:
                 "oos_summary": [],
             }
         else:
-            win_probs = self._infer_windows(np.stack(valid_windows, axis=0))  # (W, 13)
+            win_probs, win_feats_5f = self._infer_windows(np.stack(valid_windows, axis=0))  # (W, 13), (W, 5, 1024)
             # Protocol 2 mechanism-specific multi-window aggregation:
             #   min for NORM, max for paroxysmal (2AVB, PVC, PAC), mean for 9 sustained classes
             agg_probs = np.zeros(13, dtype=np.float32)
@@ -729,9 +791,16 @@ class HybridECG13Engine:
                 uncertain = True
                 final_labels = ["UNKNOWN"]
 
-            # CaseBank Top-K retrieval & sub-threshold rescue alerts
-            cb_sig = valid_windows[best_w] if pathology else (center_sig if center_sig.shape[1] >= TARGET_LEN else valid_windows[0])
-            casebank = self._search_casebank(agg_probs, cb_sig, triggered, top_k=top_k)
+            # CaseBank v2 Top-K retrieval & sub-threshold rescue alerts
+            # Use the peak abnormal window when any abnormality or transient alert is captured;
+            # otherwise use the centered QC-passing window so waveform & 5-fold features match exactly.
+            if pathology or transient_window_alerts:
+                cb_w_idx = best_w
+            else:
+                cb_w_idx = len(valid_windows) // 2
+            cb_sig = valid_windows[cb_w_idx]
+            cb_feats_5f = win_feats_5f[cb_w_idx]
+            casebank = self._search_casebank(agg_probs, cb_sig, triggered, feats_5f=cb_feats_5f, top_k=top_k)
 
         # Downsample full-length 12-lead preview waveform to 250 Hz (4 ms/sample) for peak-preserving review
         # Cap preview at 60 s (30,000 samples @ 500 Hz -> 15,000 pts @ 250 Hz) to keep payload responsive

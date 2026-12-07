@@ -1,8 +1,11 @@
 """
 Build compact local WebUI assets (100% open-access, zero private hospital data):
   1. runs/casebank_retrieval/casebank_13class_index.npz
-     - 65,075 Dev reference normalized 91-dim vectors (float16) + mu/sd (float32)
-     - record_id, cohort, age, gender, labels_13class, oos_terms
+     - CaseBank v2 (Route 1+2 Fusion): 65,075 derivation-only ECG reference index
+       (5-fold SE-ResNet1D penultimate PCA-64 whitened 320-dim + 100 Hz 12-lead median-beat
+       PCA-128 whitened 128-dim -> 448-dim CSLS coarse index + orthogonal SVD-128 median/outlier
+       beat descriptors in compact symmetric per-row int8 format; zero SPH records indexed)
+     - record_id, cohort, h5_index, age, gender, labels_13class, oos_terms
   2. runs/casebank_retrieval/demo_samples_ptbxl_f10.npz
      - 6 representative PTB-XL Fold 10 open-access adult 12-lead ECGs (0.05-150 Hz mV)
        for instant one-click demo in the WebUI.
@@ -10,7 +13,6 @@ Build compact local WebUI assets (100% open-access, zero private hospital data):
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import time
@@ -19,18 +21,21 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pandas as pd
+import torch
 
 _PROJECT_ROOT = Path(os.environ.get("ECG_AI_ROOT", str(Path(__file__).resolve().parents[2])))
 if str(_PROJECT_ROOT / "code") not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT / "code"))
+
+from ecg13.casebank_v2 import CSLS_K, fit_casebank_index_from_raw
 from ecg13.run_casebank_retrieval_audit import (
     BASE,
     CLASSES_13,
     DEV_SPLITS_CSV,
-    OOS_TERMS,
-    SE_DIR,
     build_dev_oos_matrix,
-    extract_dev_waveform_features,
+    extract_dev_all_raw_features,
+    load_5fold_seresnet,
+    save_webui_index_npz,
 )
 
 OUT_DIR = BASE / "runs/casebank_retrieval"
@@ -41,59 +46,24 @@ DEMO_NPZ = OUT_DIR / "demo_samples_ptbxl_f10.npz"
 def main() -> None:
     t0 = time.time()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    print("1. Loading Dev 65,075 metadata and frozen P2 probabilities...")
+    print(f"1. Loading Dev 65,075 metadata & 5-fold SE-ResNet1D on {device}...", flush=True)
     dev_df = pd.read_csv(DEV_SPLITS_CSV, low_memory=False)
-    dev_probs = np.load(SE_DIR / "oof_probs_p2_65075x13.npy").astype(np.float32)
-    p2_audit = json.loads((SE_DIR / "frozen_protocol2_thresholds_and_audit.json").read_text(encoding="utf-8"))
-    thr_f1 = np.array([p2_audit["thresholds_protocol2"][c]["thr_f1"] for c in CLASSES_13], dtype=np.float32)
+    models = load_5fold_seresnet(device)
 
-    print("2. Extracting 65-dim waveform features for 65,075 Dev records...")
-    dev_w = extract_dev_waveform_features(dev_df)
-    dev_vec = np.concatenate([dev_probs, dev_probs - thr_f1[None, :], dev_w], axis=1).astype(np.float32)
+    print("2. Extracting 5-fold penultimate + 100 Hz median/outlier beat features for 65,075 Dev records...", flush=True)
+    dev_f5, dev_med, dev_out, _ = extract_dev_all_raw_features(dev_df, models, device, batch_size=256)
 
-    mu = dev_vec.mean(axis=0, keepdims=True).astype(np.float32)
-    sd = np.where(dev_vec.std(axis=0, keepdims=True) < 1e-8, 1.0, dev_vec.std(axis=0, keepdims=True)).astype(np.float32)
-    z = (dev_vec - mu) / sd
-    norms = np.linalg.norm(z, axis=1, keepdims=True)
-    norms = np.where(norms < 1e-8, 1.0, norms)
-    vec_unit = (z / norms).astype(np.float16)
+    print("3. Fitting CaseBank v2 (Route 1+2 Fusion) projections, CSLS r_T & compact int8 tables strictly on Dev...", flush=True)
+    exp_pack = fit_casebank_index_from_raw(dev_f5, dev_med, dev_out, pca_reg=1e-3, csls_k=CSLS_K)
 
     dev_y13 = dev_df[[f"label_{c}" for c in CLASSES_13]].to_numpy(dtype=np.uint8)
     dev_oos = build_dev_oos_matrix(dev_df)
+    save_webui_index_npz(INDEX_NPZ, dev_df, dev_y13, dev_oos, exp_pack)
 
-    labels_str = []
-    for row in dev_y13:
-        ls = [CLASSES_13[i] for i, v in enumerate(row) if v == 1]
-        labels_str.append("|".join(ls))
-
-    oos_str = []
-    for row in dev_oos:
-        os_list = [OOS_TERMS[i] for i, v in enumerate(row) if v == 1]
-        oos_str.append("|".join(os_list))
-
-    np.savez_compressed(
-        INDEX_NPZ,
-        vec_unit=vec_unit,
-        mu=mu.squeeze(0),
-        sd=sd.squeeze(0),
-        thr_f1=thr_f1,
-        y13=dev_y13,
-        oos_mat=dev_oos,
-        record_ids=dev_df["record_id"].astype(str).to_numpy(),
-        cohorts=dev_df["cohort"].astype(str).to_numpy(),
-        h5_indices=dev_df["h5_index"].to_numpy(dtype=np.int32),
-        ages=dev_df["age_years"].fillna(-1).to_numpy(dtype=np.float32),
-        genders=dev_df["gender"].fillna("U").astype(str).to_numpy(),
-        labels_str=np.array(labels_str, dtype=object),
-        oos_str=np.array(oos_str, dtype=object),
-        classes=np.array(CLASSES_13, dtype=object),
-        oos_terms=np.array(OOS_TERMS, dtype=object),
-    )
-    print(f"Saved {INDEX_NPZ} ({INDEX_NPZ.stat().st_size / 1e6:.2f} MB)")
-
-    # 3. Extract 6 representative PTB-XL Fold 10 demo ECGs (strictly open-access)
-    print("3. Selecting 6 representative PTB-XL Fold 10 open-access demo ECGs...")
+    # 4. Extract 6 representative PTB-XL Fold 10 demo ECGs (strictly open-access)
+    print("4. Selecting 6 representative PTB-XL Fold 10 open-access demo ECGs...", flush=True)
     ptb_csv = BASE / "data/AfterPolish/ptbxl/ptbxl_cleaned_13class.csv"
     ptb_h5 = BASE / "data/AfterPolish/_cache/ptbxl_0p05_150hz_mv.h5"
     df_ptb = pd.read_csv(ptb_csv, low_memory=False)
@@ -149,7 +119,7 @@ def main() -> None:
         genders=np.array(genders, dtype=object),
         signals=np.stack(sigs, axis=0),
     )
-    print(f"Saved {DEMO_NPZ} ({len(demo_ids)} demo ECGs, elapsed {time.time() - t0:.2f} s)")
+    print(f"Saved {DEMO_NPZ} ({len(demo_ids)} demo ECGs, elapsed {time.time() - t0:.2f} s)", flush=True)
 
 
 if __name__ == "__main__":
